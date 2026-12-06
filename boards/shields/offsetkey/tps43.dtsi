@@ -36,6 +36,8 @@
         rdy-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
         one-finger-tap;
         two-finger-tap;
+        press-and-hold;
+        press-and-hold-time = <250>;
         scroll;
     };
 };
