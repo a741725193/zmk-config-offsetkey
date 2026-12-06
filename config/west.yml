@@ -62,6 +62,8 @@ manifest:
       import: true
     - name: zmk-feature-runtime-combo
       import: true
+    - name: zmk-feature-runtime-tapdance
+      import: true
     - name: zmk-feature-kscan-diagnostics
     # ---- third-party helpers still needed by this firmware ----
     - name: zmk-dongle-display
