@@ -8,7 +8,7 @@
 #include <input/processors.dtsi>
 #include <behaviors/battery_history_request.dtsi>
 #include "offsetkey.dtsi"
-#include "trackball.dtsi"
+#include "tps43.dtsi"
 #include "rgb.dtsi"
 #include <input/processors/runtime-input-processor.dtsi>
 
@@ -95,19 +95,11 @@
         };
     };
 };
-
 / {
-    trackball_listener {
-        status = "okay";
+    tps43_input: tps43_input {
         compatible = "zmk,input-listener";
-        device = <&trackball>;
-        input-processors = <&mouse_runtime_input_processor>;
-
-        scroller {
-            layers = <2>;
-            input-processors =
-                <&zip_xy_to_scroll_mapper &scroll_runtime_input_processor>,
-                <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>;
-        };
+        device = <&tps43>;
+        // Optional speed scaling (2x); uncomment to enable:
+        // input-processors = <&zip_xy_scaler 2 1>;
     };
 };
