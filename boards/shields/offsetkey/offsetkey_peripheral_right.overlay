@@ -9,7 +9,7 @@
 #include <dt-bindings/led/led.h>
 #include <behaviors/battery_history_request.dtsi>
 #include "offsetkey.dtsi"
-#include "trackball.dtsi"
+#include "tps43.dtsi"
 #include "split_input_common.dtsi"
 #define SYMBOLS 2
 #include "rgb.dtsi"
@@ -121,6 +121,6 @@
 };
 
 
-&trackball_split {
-	device = <&trackball>;
+&trackpad_split {
+	device = <&tps43>;
 };

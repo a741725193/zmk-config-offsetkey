@@ -78,9 +78,9 @@
 	};
 };
 
-&trackball_listener {
+&trackpad_listener {
     status = "okay";
-    device = <&trackball_split>;
+    device = <&trackpad_split>;
     input-processors = <&mouse_runtime_input_processor>;
 
     scroller {

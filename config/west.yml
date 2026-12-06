@@ -43,7 +43,9 @@ manifest:
           - trusted-firmware-m
           - chre
     # ---- ZMK 4.1 DYA feature modules ----
-    - name: zmk-driver-pmw3610-with-custom-studio-rpc
+    - name: tps43-input-module
+      remote: tokyo2006
+      import: true
     - name: zmk-behavior-runtime-sensor-rotate
     - name: zmk-module-ble-management
     - name: zmk-module-battery-history
