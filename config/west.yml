@@ -44,7 +44,8 @@ manifest:
           - chre
     # ---- ZMK 4.1 DYA feature modules ----
     - name: tps43-input-module
-      remote: tokyo2006
+      remote: a741725193
+      revision: main
       import: true
     - name: zmk-behavior-runtime-sensor-rotate
     - name: zmk-module-ble-management
