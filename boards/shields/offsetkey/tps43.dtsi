@@ -39,3 +39,8 @@
         scroll;
     };
 };
+
+/* P0.10 is an NFC pin on nRF52840; enable it as GPIO for the TPS43 reset line. */
+&uicr {
+    nfct-pins-as-gpios;
+};
