@@ -81,7 +81,7 @@
 &trackpad_listener {
     status = "okay";
     device = <&trackpad_split>;
-    input-processors = <&mouse_runtime_input_processor>;
+    input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT &mouse_runtime_input_processor>;
 
     scroller {
         layers = <1>;
