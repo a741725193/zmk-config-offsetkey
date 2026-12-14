@@ -43,10 +43,8 @@ manifest:
           - trusted-firmware-m
           - chre
     # ---- ZMK 4.1 DYA feature modules ----
-    - name: tps43-input-module
-      remote: a741725193
-      revision: main
-      import: true
+    # tps43-input-module is vendored under modules/tps43-input-module (see
+    # zephyr/module.yml) so the patched IQS5xx driver ships with this branch.
     - name: zmk-behavior-runtime-sensor-rotate
     - name: zmk-module-ble-management
     - name: zmk-module-battery-history

@@ -1,3 +1,6 @@
 build:
+  cmake: modules/tps43-input-module
+  kconfig: modules/tps43-input-module/Kconfig
   settings:
      board_root: .
+     dts_root: modules/tps43-input-module
