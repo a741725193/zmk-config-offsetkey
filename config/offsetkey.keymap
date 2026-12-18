@@ -35,6 +35,20 @@
 
 / {
     behaviors {
+            deb_dec: deb_dec {
+                compatible = "eyelash,behavior-debounce-adjust";
+                #binding-cells = <0>;
+                display-name = "Debounce -";
+                delta = <(-1)>;
+            };
+
+            deb_inc: deb_inc {
+                compatible = "eyelash,behavior-debounce-adjust";
+                #binding-cells = <0>;
+                display-name = "Debounce +";
+                delta = <1>;
+            };
+
         ltq: ltq {
             compatible = "zmk,behavior-hold-tap";
             label = "LTQ";
