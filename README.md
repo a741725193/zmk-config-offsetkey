@@ -1,6 +1,8 @@
-# 防抖时间调整
+# 防抖时间调整 / Debounce Adjustment
 
-**更新时间：2026/12/18**
+**更新时间 / Last updated：2026/12/19**
+
+## 中文说明
 
 防抖默认值为 **6 ms**，可在 **1–20 ms** 范围内调整。**数值越小，按键响应延迟越低，但对键盘轴体的机械性能要求越高**：如果轴体回弹或触点不稳定，过小的防抖值容易出现双击、连击或断触，需要适当调大；如果轴体品质较好，可以尝试 1–3 ms。修改后会掉电保存，并自动同步到左右两半。
 
@@ -19,10 +21,32 @@
 5. 点击 `debounce` 分组右上角的 **Save** 保存到键盘 flash；**Discard** 撤销未保存修改，**Reset** 恢复默认 6 ms。
 6. 如果列表为空，点击 Advanced Settings 右上角的 **Reload**；如果仍看不到 `debounce`，请确认已刷入最新固件（固件需注册 `debounce` 自定义子系统）。
 
-> `debounce` 分组中可以切换 Central / Peripheral 来源；修改 Central 会自动同步到另一侧，单独修改 Peripheral 只影响副手半边。DYA Studio 键位编辑器的“其他/Misc”分类中也能看到 `Debounce -` 和 `Debounce +`。
+> `debounce` 分组中可以切换 Central / Peripheral 来源；修改 Central 或使用按键会自动同步到另一侧，单独修改 Peripheral 只影响副手半边。
+
+## English
+
+The default debounce value is **6 ms** and can be adjusted from **1 to 20 ms**. **A smaller value lowers key response latency, but places higher demands on the mechanical performance of the switches**: noisy or slow switches may chatter, double-type or miss presses at very low values, in which case the debounce time should be increased; with good switches you can try 1–3 ms. The value is persisted across reboots and synced to both halves.
+
+### With keys (layer 2)
+
+- Hold layer 2 with `&mo 2`.
+- On layer 2, the two keys immediately to the left of `END` are, from left to right: `Debounce -` (1 ms down per press) and `Debounce +` (1 ms up per press, next to `END`).
+- Values clamp at 1 ms and 20 ms. `Debounce -` and `Debounce +` also appear under the Misc category in DYA Studio's keymap editor.
+
+### With DYA Studio
+
+1. Flash the firmware with this feature and connect the keyboard over USB or Bluetooth.
+2. Open DYA Studio and go to the **Settings** tab.
+3. Expand **Advanced Settings** below Power Management.
+4. Expand the `debounce` section and edit `ms` (1–20). The value is written to RAM first.
+5. Click **Save** in the `debounce` section to persist it to flash; **Discard** reverts unsaved edits and **Reset** restores the default 6 ms.
+6. If the list is empty, click **Reload** in Advanced Settings. If `debounce` is still missing, make sure the latest firmware with the registered `debounce` custom subsystem is flashed.
+
+> The `debounce` section has Central / Peripheral sources. Editing Central or using the keys syncs to the other half automatically; editing only Peripheral changes the peripheral half alone.
+
+DYA Studio 使用网址 / DYA Studio: https://studio.dya.cormoran.works/
 
 ---
-
 2026/5/21 重大更新 offset适配了dya-studio 比ZMK-studio好用一些。可以下载当前版本的新固件，以便支持dya-studio.另附dya-studio的下载链接(https://github.com/tokyo2006/dya-studio/actions/runs/25962140568)     目前有windows 和macos两个版本。
           Update: The offset is compatible with dya-studio and works slightly better than ZMK-studio. You can download the latest firmware to support dya-studio.The download link for dya-studio is https://github.com/tokyo2006/dya-studio/actions/runs/25962140568.  Two versions available: Windows and MacOS.
           The website of dya studio:https://studio.dya.cormoran.works/
