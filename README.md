@@ -7,8 +7,7 @@
 ### 按键调整（L2 层）
 
 - 按住层 2 切换键 `&mo 2`；
-- 在 L2 层，空格键右侧第 1 个按键为 `Debounce -`，每按一次减 1 ms；
-- 空格键右侧第 2 个按键为 `Debounce +`，每按一次加 1 ms；
+- 在 L2 层，`END` 键左侧相邻的两个按键依次为：靠左的按键是 `Debounce -`（每按一次减 1 ms），紧邻 `END` 左侧的按键是 `Debounce +`（每按一次加 1 ms）；
 - 到达 1 ms 或 20 ms 后不再变化。DYA Studio 键位编辑器的“其他/Misc”分类中也能看到 `Debounce -` 和 `Debounce +`。
 
 ### 通过 DYA Studio 调整
