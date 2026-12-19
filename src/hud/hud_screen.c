@@ -329,7 +329,9 @@ static void hud_central_update_cb(struct hud_central_state state) {
 
 ZMK_DISPLAY_WIDGET_LISTENER(hud_central_listener, struct hud_central_state, hud_central_update_cb,
                             hud_central_get_state)
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 ZMK_SUBSCRIPTION(hud_central_listener, zmk_battery_state_changed);
+#endif
 #if IS_ENABLED(CONFIG_ZMK_BLE)
 ZMK_SUBSCRIPTION(hud_central_listener, zmk_ble_active_profile_changed);
 #endif
@@ -433,7 +435,9 @@ static void hud_peripheral_update_cb(struct hud_peripheral_state state) {
 
 ZMK_DISPLAY_WIDGET_LISTENER(hud_peripheral_listener, struct hud_peripheral_state,
                             hud_peripheral_update_cb, hud_peripheral_get_state)
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 ZMK_SUBSCRIPTION(hud_peripheral_listener, zmk_battery_state_changed);
+#endif
 ZMK_SUBSCRIPTION(hud_peripheral_listener, zmk_split_peripheral_status_changed);
 #if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
 ZMK_SUBSCRIPTION(hud_peripheral_listener, zmk_custom_setting_changed);

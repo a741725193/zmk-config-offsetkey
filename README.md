@@ -1,3 +1,33 @@
+# OLED HUD 状态屏幕 / OLED HUD Status Screen
+
+键盘左右两半的 128×32 SSD1306 OLED 使用 HUD 风格状态屏幕（不修改 dongle 的 128×64 屏幕）。
+
+## 中文说明
+
+- **主设备屏幕（非 dongle 分支的右手 / Central）**
+  - 顶部一行：自身电量图标（不显示数字、不显示 L/R）、当前层徽标与层名（在电量图标与输出徽标之间居中）、输出徽标 `USB / BT / --`（右对齐）。
+  - 底部一行：最左侧状态图标位、位置与间距固定的蓝牙通道 `0 1 2 3 4`、右侧 `CAPS` 徽标。
+  - 蓝牙通道规则：已配对/已配置通道下方显示 2px 横线；空置通道无横线；当前选中通道反白（白底黑字）。当前选中通道空置时，最左侧显示齿轮；已配置但未连接时，最左侧显示 `X`；已连接时留空。`CAPS` 开启时反白。
+- **从设备屏幕（非 dongle 分支的左手；外接 dongle 时左右两半均为从设备）**
+  - 顶部一行：自身电量图标、防抖时间 `DB x ms`（在电量与 LINK 徽标之间居中）、`LINK / NO LINK` 徽标（已连接时反白）。
+  - 底部一行：分支标识居中显示，`TRACKBALL` 分支对应 `mian-trackball` / `trackball-dongle`，`TRACKPAD` 分支对应 `trackpad` / `trackpad-dongle`。
+- 防抖时间随 `Debounce +/-` 按键或 DYA Studio 修改实时更新；键盘空闲时屏幕照常息屏。
+
+## English
+
+The 128×32 SSD1306 OLEDs on both keyboard halves use a HUD-style status screen (the dongle's 128×64 screen is untouched).
+
+- **Central screen (right half of non-dongle branches)**
+  - Top row: own battery icon (no digits, no L/R label), layer badge + layer name centered between the battery icon and the output badge, and the output badge `USB / BT / --` right-aligned.
+  - Bottom row: leftmost status icon slot, BLE host channels `0 1 2 3 4` at fixed positions/spacing, and the `CAPS` badge on the right.
+  - Channel rules: bonded/configured channels get a 2px underline, empty channels none, and the active channel is inverted (lit box, dark digit). When the active channel is unconfigured the leftmost slot shows a gear; when it is configured but disconnected it shows an `X`; when connected it is blank. `CAPS` is inverted while Caps Lock is active.
+- **Peripheral screen (left half of non-dongle branches; both halves when a dongle is the central)**
+  - Top row: own battery icon, debounce time `DB x ms` centered between the battery icon and the `LINK / NO LINK` badge (filled when linked).
+  - Bottom row: centered branch label, `TRACKBALL` for `mian-trackball` / `trackball-dongle` and `TRACKPAD` for `trackpad` / `trackpad-dongle`.
+- The debounce value updates live from the `Debounce +/-` keys or DYA Studio, and the display still blanks on idle.
+
+---
+
 # 防抖时间调整 / Debounce Adjustment
 
 **更新时间 / Last updated：2026/12/19**
