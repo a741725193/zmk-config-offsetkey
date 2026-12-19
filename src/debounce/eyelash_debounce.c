@@ -128,6 +128,15 @@ static int eyelash_debounce_apply_local(int32_t ms, enum zmk_custom_setting_writ
 
 int32_t eyelash_debounce_get_ms(void) { return (int32_t)atomic_get(&eyelash_debounce_ms); }
 
+int32_t eyelash_debounce_read_ms(void) {
+    int32_t value;
+
+    if (zmk_custom_setting_get_int32(&eyelash_debounce_ms_setting, &value) == 0) {
+        return eyelash_debounce_clamp(value);
+    }
+    return eyelash_debounce_get_ms();
+}
+
 int eyelash_debounce_adjust(int32_t delta) {
     int32_t current = eyelash_debounce_get_ms();
     int32_t next = eyelash_debounce_clamp(current + delta);

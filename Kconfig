@@ -11,3 +11,30 @@ config EYELASH_DEBOUNCE_ADJUST
       zmk_debounce_update() and syncs it to the peripheral half. Also builds
       the zero-parameter eyelash,behavior-debounce-adjust behavior driver used
       by the Debounce +/- keys in the keymap.
+
+config EYELASH_HUD
+    bool "Offsetkey 128x32 OLED HUD status screen"
+    default y
+    depends on ZMK_DISPLAY
+    depends on ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+    select LV_USE_THEME_MONO
+    select ZMK_HID_INDICATORS if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    help
+      HUD-style status screen for the 128x32 SSD1306 OLED on the keyboard
+      halves (replaces CONFIG_ZMK_DISPLAY_STATUS_SCREEN_BUILT_IN).
+      Central halves show their own battery icon, fixed BLE host channels
+      0-4 (bonded underline, inverted active channel, gear when the active
+      channel is unconfigured, X when it is configured but disconnected),
+      output badge (USB/BT/--), layer badge + name and a CAPS badge.
+      Peripheral halves show their own battery icon, LINK/NO LINK, the
+      runtime debounce value (DB x ms) and the branch label. When a dongle
+      is the central device both keyboard halves are peripherals and show
+      the peripheral HUD; the dongle screen is not touched.
+
+config EYELASH_HUD_BRANCH
+    string "Peripheral HUD branch label"
+    default "TRACKBALL"
+    depends on EYELASH_HUD
+    help
+      Compile-time label shown centered at the bottom of the peripheral
+      HUD, e.g. "TRACKBALL" or "TRACKPAD".

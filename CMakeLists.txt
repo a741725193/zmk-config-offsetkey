@@ -10,3 +10,10 @@ if(CONFIG_EYELASH_DEBOUNCE_ADJUST)
   # value instead of the compile-time one, without patching ZMK itself.
   target_link_options(app PRIVATE "-Wl,--wrap=zmk_debounce_update")
 endif()
+
+if(CONFIG_EYELASH_HUD)
+  target_sources(app PRIVATE
+    src/hud/hud_screen.c
+  )
+  target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+endif()
