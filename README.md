@@ -1,10 +1,16 @@
+按下和释放的默认防抖均为 **3 ms**。已保存的自定义值优先。如需改为 3 ms，请在 DYA Studio 的 Advanced Settings 中将 `debounce / ms` 设为 3 并保存。
+
+Press and release debounce both default to **3 ms**. A previously saved value takes precedence. To change it, set `debounce / ms` to 3 under Advanced Settings in DYA Studio and save.
+
+---
+
 # 防抖时间调整 / Debounce Adjustment
 
-**更新时间 / Last updated：2026/12/19**
+**更新时间 / Last updated：2026/12/22**
 
 ## 中文说明
 
-防抖默认值为 **6 ms**，可在 **1–20 ms** 范围内调整。**数值越小，按键响应延迟越低，但对键盘轴体的机械性能要求越高**：如果轴体回弹或触点不稳定，过小的防抖值容易出现双击、连击或断触，需要适当调大；如果轴体品质较好，可以尝试 1–3 ms。修改后会掉电保存，并自动同步到左右两半。
+防抖默认值为 **3 ms**，可在 **1–20 ms** 范围内调整。**数值越小，按键响应延迟越低，但对键盘轴体的机械性能要求越高**：如果轴体回弹或触点不稳定，过小的防抖值容易出现双击、连击或断触，需要适当调大；如果轴体品质较好，可以尝试 1–3 ms。修改后会掉电保存，并自动同步到左右两半。
 
 ### 按键调整（L2 层）
 
@@ -18,14 +24,14 @@
 2. 打开 DYA Studio，进入左侧 **Settings** 页面。
 3. 在 Power Management 下方点击展开 **Advanced Settings**。
 4. 点击 `debounce` 分组展开，修改 `ms` 的数值（1–20）；输入后先写入运行内存。
-5. 点击 `debounce` 分组右上角的 **Save** 保存到键盘 flash；**Discard** 撤销未保存修改，**Reset** 恢复默认 6 ms。
+5. 点击 `debounce` 分组右上角的 **Save** 保存到键盘 flash；**Discard** 撤销未保存修改，**Reset** 恢复默认 3 ms。
 6. 如果列表为空，点击 Advanced Settings 右上角的 **Reload**；如果仍看不到 `debounce`，请确认已刷入最新固件（固件需注册 `debounce` 自定义子系统）。
 
 > `debounce` 分组中可以切换 Central / Peripheral 来源；修改 Central 或使用按键会自动同步到另一侧，单独修改 Peripheral 只影响副手半边。
 
 ## English
 
-The default debounce value is **6 ms** and can be adjusted from **1 to 20 ms**. **A smaller value lowers key response latency, but places higher demands on the mechanical performance of the switches**: noisy or slow switches may chatter, double-type or miss presses at very low values, in which case the debounce time should be increased; with good switches you can try 1–3 ms. The value is persisted across reboots and synced to both halves.
+The default debounce value is **3 ms** and can be adjusted from **1 to 20 ms**. **A smaller value lowers key response latency, but places higher demands on the mechanical performance of the switches**: noisy or slow switches may chatter, double-type or miss presses at very low values, in which case the debounce time should be increased; with good switches you can try 1–3 ms. The value is persisted across reboots and synced to both halves.
 
 ### With keys (layer 2)
 
@@ -39,7 +45,7 @@ The default debounce value is **6 ms** and can be adjusted from **1 to 20 ms**. 
 2. Open DYA Studio and go to the **Settings** tab.
 3. Expand **Advanced Settings** below Power Management.
 4. Expand the `debounce` section and edit `ms` (1–20). The value is written to RAM first.
-5. Click **Save** in the `debounce` section to persist it to flash; **Discard** reverts unsaved edits and **Reset** restores the default 6 ms.
+5. Click **Save** in the `debounce` section to persist it to flash; **Discard** reverts unsaved edits and **Reset** restores the default 3 ms.
 6. If the list is empty, click **Reload** in Advanced Settings. If `debounce` is still missing, make sure the latest firmware with the registered `debounce` custom subsystem is flashed.
 
 > The `debounce` section has Central / Peripheral sources. Editing Central or using the keys syncs to the other half automatically; editing only Peripheral changes the peripheral half alone.
