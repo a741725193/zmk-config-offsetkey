@@ -14,6 +14,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/led.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/pm/device.h>
@@ -187,7 +188,8 @@ static void iqs5xx_button_release_work_handler(struct k_work *work)
 static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data);
 
 /* Also used after an aborted power-off. Preserve Studio overrides in rt. */
-static void iqs5xx_restart_locked(struct iqs5xx_data *data, bool reset)
+static void iqs5xx_restart_locked(struct iqs5xx_data *data,
+				  enum iqs5xx_setup_step step)
 {
 	const struct iqs5xx_config *config = data->dev->config;
 
@@ -195,7 +197,7 @@ static void iqs5xx_restart_locked(struct iqs5xx_data *data, bool reset)
 	data->wake_ready = false;
 	(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_DISABLE);
 	iqs5xx_release_buttons_locked(data);
-	data->setup_step = reset ? IQS5XX_SETUP_RESET_LOW : IQS5XX_SETUP_CONFIGURE;
+	data->setup_step = step;
 	data->setup_attempts = 0;
 	k_work_reschedule(&data->setup_work, K_MSEC(50));
 }
@@ -244,7 +246,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 	if (sys_info_0 & IQS5XX_SHOW_RESET) {
 		LOG_WRN("Unexpected IQS5xx reset, restoring configuration");
 		/* Setup will acknowledge SHOW_RESET and reload the entire profile. */
-		iqs5xx_restart_locked(data, false);
+		iqs5xx_restart_locked(data, IQS5XX_SETUP_CONFIGURE);
 		goto end_comm;
 	}
 
@@ -337,7 +339,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 
 end_comm:
 	if (iqs5xx_end_comm_window(dev) < 0 || ret < 0) {
-		iqs5xx_restart_locked(data, true);
+		iqs5xx_restart_locked(data, IQS5XX_SETUP_RESET_LOW);
 	}
 	k_mutex_unlock(&data->lock);
 }
@@ -541,6 +543,23 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 	}
 
 	switch (data->setup_step) {
+	case IQS5XX_SETUP_RESTORE_RAIL:
+		/* The PM rollback has now finished. Restore CE through its owner
+		 * without persisting a new ZMK setting. Allow the full settling
+		 * interval before asserting NRST, just like cold startup. */
+		ret = led_on(DEVICE_DT_GET(DT_CHOSEN(zmk_backlight)), 0);
+		if (ret < 0) {
+			LOG_ERR("Cannot restore trackpad supply: %d", ret);
+			if (++data->setup_attempts < IQS5XX_SETUP_MAX_ATTEMPTS) {
+				k_work_reschedule(&data->setup_work, K_MSEC(IQS5XX_SETUP_RETRY_MS));
+			}
+			return;
+		}
+		data->setup_attempts = 0;
+		data->setup_step = IQS5XX_SETUP_RESET_LOW;
+		k_work_reschedule(&data->setup_work, K_MSEC(50));
+		return;
+
 	case IQS5XX_SETUP_RESET_LOW:
 		if (config->reset_gpio.port) {
 			ret = gpio_pin_set_dt(&config->reset_gpio, 1);
@@ -698,7 +717,7 @@ void tps43_driver_apply_all(const struct device *dev)
 	if (data->initialized && !data->suspended) {
 		if (iqs5xx_setup_device_locked(dev) < 0) {
 			(void)iqs5xx_end_comm_window(dev);
-			iqs5xx_restart_locked(data, true);
+			iqs5xx_restart_locked(data, IQS5XX_SETUP_RESET_LOW);
 		}
 	}
 	k_mutex_unlock(&data->lock);
@@ -774,7 +793,7 @@ static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action acti
 	} else {
 		/* A later device rejected suspend. PWM may have cycled the rail. */
 		data->suspended = false;
-		iqs5xx_restart_locked(data, true);
+		iqs5xx_restart_locked(data, IQS5XX_SETUP_RESTORE_RAIL);
 	}
 	k_mutex_unlock(&data->lock);
 	return 0;
