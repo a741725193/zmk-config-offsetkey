@@ -26,7 +26,7 @@
     pinctrl-0 = <&tps43_i2c1_default>;
     pinctrl-1 = <&tps43_i2c1_sleep>;
     pinctrl-names = "default", "sleep";
-    clock-frequency = <100000>;
+    clock-frequency = <400000>;
 
     tps43: iqs5xx@74 {
         compatible = "azoteq,iqs5xx";
@@ -34,6 +34,9 @@
         status = "okay";
         reset-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
         rdy-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+        report-rate-active-ms = <8>;
+        bottom-beta = <40>;
+        stationary-threshold = <2>;
         sleep-report-rate-lp2-ms = <250>;
         one-finger-tap;
         two-finger-tap;

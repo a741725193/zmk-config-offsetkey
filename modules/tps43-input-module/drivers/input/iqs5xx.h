@@ -169,6 +169,7 @@ struct iqs5xx_data {
 	bool wake_ready;
 	uint8_t setup_step;
 	uint8_t setup_attempts;
+	uint8_t frame_failures;
 	uint8_t buttons_pressed;
 	bool active_hold;
 	int16_t scroll_x_acc;

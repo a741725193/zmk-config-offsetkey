@@ -10,6 +10,7 @@
 #define DT_DRV_COMPAT azoteq_iqs5xx
 
 #include <stdlib.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
@@ -26,6 +27,34 @@
 #include "iqs5xx.h"
 
 LOG_MODULE_REGISTER(iqs5xx, CONFIG_INPUT_LOG_LEVEL);
+
+struct tps43_stats tps43_stats;
+static struct k_work_q motion_q;
+static K_THREAD_STACK_DEFINE(motion_stack, 2048);
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1);
+
+#define FRAME_BYTES (IQS5XX_REL_Y + 2 - IQS5XX_GESTURE_EVENTS_0)
+#define FRAME_FAILURE_LIMIT 3
+
+/* TWIM1 is dedicated to the trackpad. Keep standard mode until reboot
+ * if the board's pull-ups or wiring cannot sustain fast mode. */
+static void iqs5xx_fallback_bus(const struct device *dev)
+{
+	const struct iqs5xx_config *cfg = dev->config;
+
+	if (!atomic_get(&tps43_stats.slow_bus) &&
+	    !i2c_configure(cfg->i2c.bus, I2C_MODE_CONTROLLER | I2C_SPEED_SET(I2C_SPEED_STANDARD))) {
+		atomic_set(&tps43_stats.slow_bus, 1);
+		LOG_WRN("TPS43 falling back to 100 kHz");
+	}
+}
+
+static void track_report(int status)
+{
+	if (status < 0) {
+		atomic_inc(&tps43_stats.dropped);
+	}
+}
 
 /*
  * The IQS5xx only talks to the host while its communication window is open.
@@ -59,19 +88,18 @@ static inline bool iqs5xx_retry_allowed(int64_t start, int attempt)
 	       (k_uptime_get() - start) < IQS5XX_RETRY_BUDGET_MS;
 }
 
-static int iqs5xx_read_reg16(const struct device *dev, uint16_t reg, uint16_t *val)
+static int iqs5xx_read_frame(const struct device *dev, uint8_t *buf)
 {
 	const struct iqs5xx_config *config = dev->config;
-	uint8_t buf[2];
+	const uint16_t reg = IQS5XX_GESTURE_EVENTS_0;
 	uint8_t reg_buf[2] = {reg >> 8, reg & 0xFF};
 	int64_t start = k_uptime_get();
 	int ret;
 	int i;
 
 	for (i = 0; i < IQS5XX_NUM_RETRIES; i++) {
-		ret = i2c_write_read_dt(&config->i2c, reg_buf, sizeof(reg_buf), buf, sizeof(buf));
+		ret = i2c_write_read_dt(&config->i2c, reg_buf, sizeof(reg_buf), buf, FRAME_BYTES);
 		if (ret == 0) {
-			*val = (buf[0] << 8) | buf[1];
 			return 0;
 		}
 		if (!iqs5xx_retry_allowed(start, i)) {
@@ -176,13 +204,14 @@ static void iqs5xx_button_release_work_handler(struct k_work *work)
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct iqs5xx_data *data = CONTAINER_OF(dwork, struct iqs5xx_data, button_release_work);
 
+	k_mutex_lock(&data->lock, K_FOREVER);
 	for (int i = 0; i < 3; i++) {
-		LOG_INF("Releasing synthetic button");
 		if (data->buttons_pressed & BIT(i)) {
-			input_report_key(data->dev, INPUT_BTN_0 + i, 0, true, K_FOREVER);
+			track_report(input_report_key(data->dev, INPUT_BTN_0 + i, 0, true, K_FOREVER));
 			data->buttons_pressed &= ~BIT(i);
 		}
 	}
+	k_mutex_unlock(&data->lock);
 }
 
 static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data);
@@ -206,8 +235,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 {
 	struct iqs5xx_data *data = CONTAINER_OF(work, struct iqs5xx_data, work);
 	const struct device *dev = data->dev;
-	uint8_t sys_info_0, sys_info_1, gesture_events_0, gesture_events_1, num_fingers;
-	int ret;
+	uint8_t frame[FRAME_BYTES];
 
 	if (!data->initialized || data->suspended) {
 		return;
@@ -219,38 +247,46 @@ static void iqs5xx_work_handler(struct k_work *work)
 		return;
 	}
 
-	ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_INFO_0, &sys_info_0);
-	if (ret < 0) {
-		LOG_ERR("Failed to read system info 0: %d", ret);
-		goto end_comm;
-	}
+	/* A single coherent snapshot, 0x000D..0x0015. Release the IQS572
+	 * before waiting for any consumer of the input queue. */
+	int ret = iqs5xx_read_frame(dev, frame);
+	int end_ret = iqs5xx_end_comm_window(dev);
 
-	ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_INFO_1, &sys_info_1);
-	if (ret < 0) {
-		LOG_ERR("Failed to read system info 1: %d", ret);
-		goto end_comm;
-	}
+	if (ret < 0 || end_ret < 0) {
+		atomic_inc(&tps43_stats.io_errors);
+		if (++data->frame_failures >= FRAME_FAILURE_LIMIT) {
+			atomic_inc(&tps43_stats.resets);
+			iqs5xx_fallback_bus(dev);
+			iqs5xx_restart_locked(data, IQS5XX_SETUP_RESET_LOW);
+		} else {
+			/* A failed end-window write may leave RDY high with no
+			 * new edge. Retry only if it is still asserted. */
+			const struct iqs5xx_config *cfg = dev->config;
 
-	ret = iqs5xx_read_reg8(dev, IQS5XX_GESTURE_EVENTS_0, &gesture_events_0);
-	if (ret < 0) {
-		LOG_ERR("Failed to read gesture events: %d", ret);
-		goto end_comm;
+			if (gpio_pin_get_dt(&cfg->rdy_gpio) > 0) {
+				k_work_submit_to_queue(&motion_q, &data->work);
+			}
+		}
+		goto out;
 	}
+	data->frame_failures = 0;
+	atomic_inc(&tps43_stats.frames);
+	const uint8_t gesture_events_0 = frame[0], gesture_events_1 = frame[1];
+	const uint8_t sys_info_0 = frame[2], sys_info_1 = frame[3];
+	const uint8_t num_fingers = frame[4];
+	int16_t rel_x = (int16_t)sys_get_be16(&frame[5]);
+	int16_t rel_y = (int16_t)sys_get_be16(&frame[7]);
 
-	ret = iqs5xx_read_reg8(dev, IQS5XX_GESTURE_EVENTS_1, &gesture_events_1);
-	if (ret < 0) {
-		LOG_ERR("Failed to read gesture events 1: %d", ret);
-		goto end_comm;
+	atomic_set(&tps43_stats.fingers, num_fingers);
+	if (sys_info_1 & IQS5XX_RR_MISSED) {
+		atomic_inc(&tps43_stats.missed);
 	}
-
 	if (sys_info_0 & IQS5XX_SHOW_RESET) {
-		LOG_WRN("Unexpected IQS5xx reset, restoring configuration");
-		/* Setup will acknowledge SHOW_RESET and reload the entire profile. */
+		atomic_inc(&tps43_stats.resets);
 		iqs5xx_restart_locked(data, IQS5XX_SETUP_CONFIGURE);
-		goto end_comm;
+		goto out;
 	}
 
-	bool tp_movement = (sys_info_1 & IQS5XX_TP_MOVEMENT) != 0;
 	bool scroll = (gesture_events_1 & IQS5XX_SCROLL) != 0;
 	if (!scroll) {
 		data->scroll_x_acc = 0;
@@ -270,35 +306,23 @@ static void iqs5xx_work_handler(struct k_work *work)
 	bool hold_became_active = (gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && !data->active_hold;
 	bool hold_released = !(gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && data->active_hold;
 
-	int16_t rel_x, rel_y;
-	if (tp_movement || scroll) {
-		ret = iqs5xx_read_reg16(dev, IQS5XX_REL_X, (uint16_t *)&rel_x);
-		if (ret < 0) {
-			LOG_ERR("Failed to read relative X: %d", ret);
-			goto end_comm;
-		}
-
-		ret = iqs5xx_read_reg16(dev, IQS5XX_REL_Y, (uint16_t *)&rel_y);
-		if (ret < 0) {
-			LOG_ERR("Failed to read relative Y: %d", ret);
-			goto end_comm;
-		}
-	}
-
 	if (hold_became_active) {
 		LOG_INF("Hold became active");
-		input_report_key(dev, LEFT_BUTTON_CODE, 1, true, K_FOREVER);
+		track_report(input_report_key(dev, LEFT_BUTTON_CODE, 1, true, K_FOREVER));
 		data->active_hold = true;
 	} else if (hold_released) {
 		LOG_INF("Hold became inactive");
-		input_report_key(dev, LEFT_BUTTON_CODE, 0, true, K_FOREVER);
+		track_report(input_report_key(dev, LEFT_BUTTON_CODE, 0, true, K_FOREVER));
 		data->active_hold = false;
 	} else if (button_pressed) {
-		k_work_cancel_delayable(&data->button_release_work);
-		input_report_key(dev, button_code, 1, true, K_FOREVER);
+		track_report(input_report_key(dev, button_code, 1, true, K_FOREVER));
 		data->buttons_pressed |= BIT(button_code - INPUT_BTN_0);
-		k_work_schedule(&data->button_release_work, K_MSEC(100));
-	} else if (scroll) {
+		k_work_reschedule_for_queue(&motion_q, &data->button_release_work, K_MSEC(100));
+	}
+
+	/* Button transitions can coincide with a real delta. Scroll and
+	 * multi-touch instead reuse the XY registers for gesture data. */
+	if (scroll) {
 		int16_t scroll_div = 32;
 		if (rel_x != 0) {
 			if (!data->rt.natural_scroll_x) {
@@ -306,11 +330,10 @@ static void iqs5xx_work_handler(struct k_work *work)
 			}
 			data->scroll_x_acc += rel_x;
 			if (abs(data->scroll_x_acc) >= scroll_div) {
-				input_report_rel(dev, INPUT_REL_HWHEEL, data->scroll_x_acc / scroll_div, true,
-						K_FOREVER);
+				track_report(input_report_rel(dev, INPUT_REL_HWHEEL, data->scroll_x_acc / scroll_div, true,
+						K_FOREVER));
 				data->scroll_x_acc %= scroll_div;
 			}
-			goto end_comm;
 		}
 		if (rel_y != 0) {
 			if (data->rt.natural_scroll_y) {
@@ -318,29 +341,30 @@ static void iqs5xx_work_handler(struct k_work *work)
 			}
 			data->scroll_y_acc += rel_y;
 			if (abs(data->scroll_y_acc) >= scroll_div) {
-				input_report_rel(dev, INPUT_REL_WHEEL, data->scroll_y_acc / scroll_div, true,
-						K_FOREVER);
+				track_report(input_report_rel(dev, INPUT_REL_WHEEL, data->scroll_y_acc / scroll_div, true,
+						K_FOREVER));
 				data->scroll_y_acc %= scroll_div;
 			}
-			goto end_comm;
 		}
-	} else if (tp_movement) {
-		ret = iqs5xx_read_reg8(dev, IQS5XX_NUM_FINGERS, &num_fingers);
-		if (ret < 0) {
-			LOG_ERR("Failed to read number of fingers: %d", ret);
-			goto end_comm;
-		}
-
-		if (rel_x != 0 || rel_y != 0) {
-			input_report_rel(dev, INPUT_REL_X, rel_x, false, K_FOREVER);
-			input_report_rel(dev, INPUT_REL_Y, rel_y, true, K_FOREVER);
+	} else if (rel_x || rel_y) {
+		if (num_fingers == 1 && !button_pressed) {
+			/* TP_MOVEMENT is a thresholded status bit. Keep small
+			 * nonzero single-finger deltas even when it is clear. */
+			int x_rc = input_report_rel(dev, INPUT_REL_X, rel_x, false, K_FOREVER);
+			int y_rc = input_report_rel(dev, INPUT_REL_Y, rel_y, true, K_FOREVER);
+			track_report(x_rc);
+			track_report(y_rc);
+			if (!x_rc && !y_rc) {
+				atomic_inc(&tps43_stats.motions);
+			} else {
+				atomic_inc(&tps43_stats.suppressed);
+			}
+		} else {
+			atomic_inc(&tps43_stats.suppressed);
 		}
 	}
 
-end_comm:
-	if (iqs5xx_end_comm_window(dev) < 0 || ret < 0) {
-		iqs5xx_restart_locked(data, IQS5XX_SETUP_RESET_LOW);
-	}
+out:
 	k_mutex_unlock(&data->lock);
 }
 
@@ -353,7 +377,8 @@ static void iqs5xx_rdy_handler(const struct device *port, struct gpio_callback *
 		return;
 	}
 
-	k_work_submit(&data->work);
+	atomic_inc(&tps43_stats.rdy);
+	k_work_submit_to_queue(&motion_q, &data->work);
 }
 
 static int iqs5xx_setup_device_locked(const struct device *dev)
@@ -396,7 +421,7 @@ static int iqs5xx_setup_device_locked(const struct device *dev)
 	}
 
 	ret = iqs5xx_write_reg8(dev, IQS5XX_FILTER_SETTINGS,
-				IQS5XX_IIR_FILTER | IQS5XX_MAV_FILTER | IQS5XX_ALP_COUNT_FILTER);
+				IQS5XX_IIR_FILTER | IQS5XX_ALP_COUNT_FILTER);
 	if (ret < 0) {
 		LOG_ERR("Failed to configure filter settings: %d", ret);
 		return ret;
@@ -595,7 +620,10 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 		ret = iqs5xx_setup_device_locked(dev);
 		if (ret < 0) {
 			(void)iqs5xx_end_comm_window(dev);
+			atomic_inc(&tps43_stats.io_errors);
+			iqs5xx_fallback_bus(dev);
 		} else {
+			data->frame_failures = 0;
 			data->initialized = true;
 			ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
 			if (ret < 0) {
@@ -620,7 +648,7 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 		data->setup_attempts = 0;
 		k_mutex_unlock(&data->lock);
 		if (gpio_pin_get_dt(&config->rdy_gpio) > 0) {
-			k_work_submit(&data->work);
+			k_work_submit_to_queue(&motion_q, &data->work);
 		}
 
 		LOG_INF("IQS5xx trackpad initialized");
@@ -683,6 +711,8 @@ static int iqs5xx_init(const struct device *dev)
 
 	/* Load the runtime state from DT synchronously so later settings can
 	 * override it before the hardware is configured. */
+	k_work_queue_start(&motion_q, motion_stack, K_THREAD_STACK_SIZEOF(motion_stack),
+			   K_PRIO_PREEMPT(1), NULL);
 	iqs5xx_load_runtime_state(dev);
 
 	data->initialized = false;
@@ -728,13 +758,13 @@ static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data)
 	const struct device *dev = data->dev;
 
 	if (data->active_hold) {
-		input_report_key(dev, LEFT_BUTTON_CODE, 0, true, K_FOREVER);
+		track_report(input_report_key(dev, LEFT_BUTTON_CODE, 0, true, K_FOREVER));
 		data->active_hold = false;
 	}
 
 	for (int i = 0; i < 3; i++) {
 		if (data->buttons_pressed & BIT(i)) {
-			input_report_key(dev, INPUT_BTN_0 + i, 0, true, K_FOREVER);
+			track_report(input_report_key(dev, INPUT_BTN_0 + i, 0, true, K_FOREVER));
 			data->buttons_pressed &= ~BIT(i);
 		}
 	}
