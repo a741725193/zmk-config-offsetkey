@@ -98,9 +98,6 @@ done:
 #include <stdio.h>
 #include <lvgl.h>
 #include <zmk/display.h>
-#if IS_ENABLED(CONFIG_INPUT_AZOTEQ_IQS5XX)
-#include <zmk/tps43_state.h>
-#endif
 #include <zmk/events/layer_state_changed.h>
 
 #define LINK_HOLD_MS 3000U
@@ -151,30 +148,7 @@ static void render_link(struct k_work *work) {
             lv_obj_set_width(canvas, LV_PCT(100));
             lv_obj_center(canvas);
         }
-#if IS_ENABLED(CONFIG_INPUT_AZOTEQ_IQS5XX)
-        if (elapsed >= 6000U) {
-            /* 128x32 OLED: 16 columns x 4 rows. Snapshot only on demand. */
-            char text[72];
-#define TP_COUNT(field) ((unsigned int)atomic_get(&tps43_stats.field))
-            snprintf(text, sizeof(text),
-                     "R%u F%u\nX%u N%u %uK\nE%u M%u D%u\nS%u Z%u",
-                     TP_COUNT(rdy) % 1000000U, TP_COUNT(frames) % 1000000U,
-                     TP_COUNT(motions) % 100000U, TP_COUNT(fingers) % 10U,
-                     TP_COUNT(slow_bus) ? 100U : 400U,
-                     TP_COUNT(io_errors) % 1000U, TP_COUNT(missed) % 10000U,
-                     TP_COUNT(dropped) % 1000U, TP_COUNT(suppressed) % 100000U,
-                     TP_COUNT(resets) % 10000U);
-#undef TP_COUNT
-            lv_obj_set_style_text_font(canvas, &lv_font_unscii_8, 0);
-            lv_obj_set_style_text_line_space(canvas, 0, 0);
-            lv_label_set_text(canvas, text);
-        } else {
-            lv_obj_set_style_text_font(canvas, LV_FONT_DEFAULT, 0);
-            draw_link(canvas);
-        }
-#else
         draw_link(canvas);
-#endif
         lv_obj_clear_flag(canvas, LV_OBJ_FLAG_HIDDEN);
     }
     k_work_schedule_for_queue(zmk_display_work_q(), &link_screen, K_SECONDS(1));
