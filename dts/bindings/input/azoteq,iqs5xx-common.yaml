@@ -106,3 +106,8 @@ properties:
     type: int
     description: "LP1 timeout in multiples of 20 seconds before entering LP2 mode."
     default: 3
+
+  sleep-report-rate-lp2-ms:
+    type: int
+    description: "LP2 cycle time during automatic System OFF with touch wake."
+    default: 250

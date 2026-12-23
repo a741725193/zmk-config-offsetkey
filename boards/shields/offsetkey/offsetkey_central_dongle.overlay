@@ -81,7 +81,11 @@
 &trackpad_listener {
     status = "okay";
     device = <&trackpad_split>;
-    input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT &mouse_runtime_input_processor>;
+    /* Match the direct trackpad build before any user-defined Studio scale.
+     * Layer 1 keeps its own scroll-only chain below. */
+    input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
+                       <&zip_xy_scaler 3 2>,
+                       <&mouse_runtime_input_processor>;
 
     scroller {
         layers = <1>;

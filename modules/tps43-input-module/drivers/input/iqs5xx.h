@@ -143,6 +143,7 @@ struct iqs5xx_config {
 	uint16_t report_rate_idle_ms;
 	uint16_t report_rate_lp1_ms;
 	uint16_t report_rate_lp2_ms;
+	uint16_t sleep_report_rate_lp2_ms;
 	uint8_t timeout_active_s;
 	uint8_t timeout_idle_touch_s;
 	uint8_t timeout_idle_s;
@@ -153,6 +154,7 @@ enum iqs5xx_setup_step {
 	IQS5XX_SETUP_RESET_LOW,
 	IQS5XX_SETUP_WAIT_READY,
 	IQS5XX_SETUP_CONFIGURE,
+	IQS5XX_SETUP_RESTORE_RAIL,
 };
 
 struct iqs5xx_data {
@@ -164,8 +166,10 @@ struct iqs5xx_data {
 	struct k_work_delayable setup_work;
 	bool initialized;
 	bool suspended;
+	bool wake_ready;
 	uint8_t setup_step;
 	uint8_t setup_attempts;
+	uint8_t frame_failures;
 	uint8_t buttons_pressed;
 	bool active_hold;
 	int16_t scroll_x_acc;

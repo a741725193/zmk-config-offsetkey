@@ -1,3 +1,14 @@
+## TPS43 触控板与休眠（trackpad-dongle）
+
+右手读取触控板，接收器负责光标缩放。请配套更新右手 `offsetkey_peripheral_right` 和接收器 `offsetkey_dongle`。本次不需要清除配对，也不需要为触控板更新左手。
+
+- 右手使用 400 kHz I²C，一次读取 9 字节，活动周期目标 8 ms，Bottom Beta 默认 40，静止阈值默认 2。通信异常时可自动回退到 100 kHz。
+- 接收器将光标位移放大到 1.5 倍，再经过原有的 Studio 鼠标处理器。若以前调过倍率，测试时可以先将 Studio 鼠标倍率设为 1 倍。双指滚动和第 1 层滚动保持原有配置。
+- 请将右手 Backlight 设为开启、亮度 100%。P0.27 控制触控板 LDO，正常自动休眠期间维持静态高电平。右手默认 15 秒空闲，60 分钟后自动深睡。LP2 周期平时为 200 ms，深睡为 250 ms。
+- 接收器保持 USB 供电。右手深睡后，滑动触控板可通过 P0.25 唤醒右手，首次动作可能只用于唤醒和重新连接。左手独立休眠。若右手初始化或睡前通信失败，或 RDY 持续为高，固件会关闭触控板供电，按右手按键即可唤醒重试。
+
+---
+
 按下和释放的默认防抖均为 **3 ms**。已保存的自定义值优先。如需改为 3 ms，请在 DYA Studio 的 Advanced Settings 中将 `debounce / ms` 设为 3 并保存。
 
 Press and release debounce both default to **3 ms**. A previously saved value takes precedence. To change it, set `debounce / ms` to 3 under Advanced Settings in DYA Studio and save.

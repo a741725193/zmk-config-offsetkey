@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/device.h>
+#include <zephyr/sys/atomic.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,8 +25,15 @@ extern "C" {
 #define TPS43_SWITCH_XY_DEFAULT             false
 #define TPS43_FLIP_X_DEFAULT                false
 #define TPS43_FLIP_Y_DEFAULT                false
-#define TPS43_BOTTOM_BETA_DEFAULT           5
-#define TPS43_STATIONARY_THRESHOLD_DEFAULT  5
+#define TPS43_BOTTOM_BETA_DEFAULT           40
+#define TPS43_STATIONARY_THRESHOLD_DEFAULT  2
+
+/* Right-half diagnostics. Cumulative since boot, never written to flash. */
+struct tps43_stats {
+    atomic_t rdy, frames, missed, io_errors, dropped, suppressed, fingers;
+    atomic_t slow_bus, motions, resets;
+};
+extern struct tps43_stats tps43_stats;
 
 struct tps43_runtime_state {
     /* gesture configuration */

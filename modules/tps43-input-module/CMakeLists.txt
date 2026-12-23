@@ -39,6 +39,9 @@ if(CONFIG_ZMK_SPLIT_RELAY_EVENT AND CONFIG_INPUT_AZOTEQ_IQS5XX)
   target_sources(app PRIVATE src/split/tps43_relay.c)
 endif()
 
-if(CONFIG_ZMK_TPS43)
+# Only the right peripheral owns TWIM1, the LDO and the wake pin.
+# The USB dongle provides Studio RPC but has no local trackpad.
+if(CONFIG_INPUT_AZOTEQ_IQS5XX AND CONFIG_POWEROFF)
   target_sources(app PRIVATE src/power/tps43_power.c)
+  zephyr_link_libraries("-Wl,--wrap=sys_poweroff")
 endif()
