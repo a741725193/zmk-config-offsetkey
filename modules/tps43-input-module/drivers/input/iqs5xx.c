@@ -16,6 +16,8 @@
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
+#include <zmk/activity.h>
 #include <zephyr/logging/log.h>
 
 #include <zmk/tps43_state.h>
@@ -182,11 +184,26 @@ static void iqs5xx_button_release_work_handler(struct k_work *work)
 	}
 }
 
+static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data);
+
+/* Also used after an aborted power-off. Preserve Studio overrides in rt. */
+static void iqs5xx_restart_locked(struct iqs5xx_data *data, bool reset)
+{
+	const struct iqs5xx_config *config = data->dev->config;
+
+	data->initialized = false;
+	data->wake_ready = false;
+	(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_DISABLE);
+	iqs5xx_release_buttons_locked(data);
+	data->setup_step = reset ? IQS5XX_SETUP_RESET_LOW : IQS5XX_SETUP_CONFIGURE;
+	data->setup_attempts = 0;
+	k_work_reschedule(&data->setup_work, K_MSEC(50));
+}
+
 static void iqs5xx_work_handler(struct k_work *work)
 {
 	struct iqs5xx_data *data = CONTAINER_OF(work, struct iqs5xx_data, work);
 	const struct device *dev = data->dev;
-	const struct iqs5xx_config *config = dev->config;
 	uint8_t sys_info_0, sys_info_1, gesture_events_0, gesture_events_1, num_fingers;
 	int ret;
 
@@ -225,8 +242,9 @@ static void iqs5xx_work_handler(struct k_work *work)
 	}
 
 	if (sys_info_0 & IQS5XX_SHOW_RESET) {
-		LOG_INF("Device reset detected");
-		iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_0, IQS5XX_ACK_RESET);
+		LOG_WRN("Unexpected IQS5xx reset, restoring configuration");
+		/* Setup will acknowledge SHOW_RESET and reload the entire profile. */
+		iqs5xx_restart_locked(data, false);
 		goto end_comm;
 	}
 
@@ -318,7 +336,9 @@ static void iqs5xx_work_handler(struct k_work *work)
 	}
 
 end_comm:
-	iqs5xx_end_comm_window(dev);
+	if (iqs5xx_end_comm_window(dev) < 0 || ret < 0) {
+		iqs5xx_restart_locked(data, true);
+	}
 	k_mutex_unlock(&data->lock);
 }
 
@@ -346,11 +366,11 @@ static int iqs5xx_setup_device_locked(const struct device *dev)
 	 * applying the configuration (datasheet startup sequence). */
 	ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_INFO_0, &sys_info_0);
 	if (ret < 0) {
-		LOG_WRN("Failed to read system info before setup: %d", ret);
+		return ret;
 	} else if (sys_info_0 & IQS5XX_SHOW_RESET) {
 		ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_0, IQS5XX_ACK_RESET);
 		if (ret < 0) {
-			LOG_WRN("Failed to acknowledge reset during setup: %d", ret);
+			return ret;
 		}
 	}
 
@@ -463,7 +483,8 @@ static int iqs5xx_setup_device_locked(const struct device *dev)
 		return ret;
 	}
 
-	ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONFIG_0, IQS5XX_SETUP_COMPLETE | IQS5XX_WDT);
+	ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONFIG_0, IQS5XX_SETUP_COMPLETE | IQS5XX_WDT |
+				IQS5XX_REATI | IQS5XX_ALP_REATI);
 	if (ret < 0) {
 		LOG_ERR("Failed to configure system: %d", ret);
 		return ret;
@@ -515,7 +536,7 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 	const struct iqs5xx_config *config = dev->config;
 	int ret;
 
-	if (data->initialized) {
+	if (data->initialized || data->suspended) {
 		return;
 	}
 
@@ -554,6 +575,15 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 		}
 		ret = iqs5xx_setup_device_locked(dev);
 		if (ret < 0) {
+			(void)iqs5xx_end_comm_window(dev);
+		} else {
+			data->initialized = true;
+			ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
+			if (ret < 0) {
+				data->initialized = false;
+			}
+		}
+		if (ret < 0) {
 			k_mutex_unlock(&data->lock);
 			data->setup_attempts++;
 			if (data->setup_attempts < IQS5XX_SETUP_MAX_ATTEMPTS) {
@@ -568,13 +598,10 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 			return;
 		}
 
-		data->initialized = true;
 		data->setup_attempts = 0;
 		k_mutex_unlock(&data->lock);
-
-		ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
-		if (ret < 0) {
-			LOG_ERR("Failed to configure RDY interrupt: %d", ret);
+		if (gpio_pin_get_dt(&config->rdy_gpio) > 0) {
+			k_work_submit(&data->work);
 		}
 
 		LOG_INF("IQS5xx trackpad initialized");
@@ -669,7 +696,10 @@ void tps43_driver_apply_all(const struct device *dev)
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 	if (data->initialized && !data->suspended) {
-		(void)iqs5xx_setup_device_locked(dev);
+		if (iqs5xx_setup_device_locked(dev) < 0) {
+			(void)iqs5xx_end_comm_window(dev);
+			iqs5xx_restart_locked(data, true);
+		}
 	}
 	k_mutex_unlock(&data->lock);
 }
@@ -695,84 +725,57 @@ static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data)
 	data->scroll_y_acc = 0;
 }
 
-/*
- * Low-power suspend/resume used by the ZMK activity-state listener
- * (src/power/tps43_power.c). Suspend sleeps the IQS5xx until the next I2C
- * wake-up; resuming uses the datasheet I2C wake sequence (first access NACKs,
- * the 250us retry opens the communication window) and clears SUSPEND.
- */
-int tps43_driver_set_suspend(const struct device *dev, bool suspend)
+/* ZMK automatically suspends devices in reverse initialization order.
+ * Run before TWIM1 stops. On explicit soft-off the bus may already be
+ * suspended, so that path deliberately does not issue I2C transfers. */
+static int iqs5xx_prepare_wake(const struct device *dev)
+{
+	const struct iqs5xx_config *config = dev->config;
+	uint8_t info;
+	int ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_INFO_0, &info);
+
+	if (!ret && (info & IQS5XX_SHOW_RESET)) {
+		ret = -EIO;
+	}
+	if (!ret) {
+		/* Stay in automatic sensing mode. Never set SUSPEND here:
+		 * it stops the very scans needed to generate the wake event. */
+		ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_LP2,
+					 config->sleep_report_rate_lp2_ms);
+	}
+	int end_ret = iqs5xx_end_comm_window(dev);
+
+	return ret ? ret : end_ret;
+}
+
+static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action action)
 {
 	struct iqs5xx_data *data = dev->data;
 	const struct iqs5xx_config *config = dev->config;
-	uint8_t control = 0;
-	int ret;
 
-	if (!data->initialized) {
-		return 0;
-	}
-	if (data->suspended == suspend) {
-		return 0;
+	if (action != PM_DEVICE_ACTION_SUSPEND && action != PM_DEVICE_ACTION_RESUME) {
+		return -ENOTSUP;
 	}
 
-	if (k_mutex_lock(&data->lock, K_MSEC(500)) != 0) {
-		LOG_WRN("Timed out waiting for trackpad lock");
-		return -EBUSY;
-	}
-
-	if (suspend) {
-		(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_DISABLE);
-		k_work_cancel(&data->work);
-		iqs5xx_release_buttons_locked(data);
-
-		ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, &control);
-		if (ret < 0) {
-			LOG_WRN("Failed to read SYSTEM_CONTROL_1: %d", ret);
-			(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio,
-							      GPIO_INT_EDGE_RISING);
-			k_mutex_unlock(&data->lock);
-			return ret;
-		}
-
-		control |= IQS5XX_SUSPEND;
-		ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, control);
-		if (ret < 0) {
-			LOG_WRN("Failed to enter trackpad suspend: %d", ret);
-			(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio,
-							      GPIO_INT_EDGE_RISING);
-			k_mutex_unlock(&data->lock);
-			return ret;
-		}
-
+	k_mutex_lock(&data->lock, K_FOREVER);
+	data->wake_ready = false;
+	if (action == PM_DEVICE_ACTION_SUSPEND) {
 		data->suspended = true;
-		LOG_INF("IQS5xx trackpad suspended");
-		k_mutex_unlock(&data->lock);
-		return 0;
-	}
+		int ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_DISABLE);
 
-	/* Resume: first address attempt NACKs, then the retry wakes the device. */
-	ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, &control);
-	if (ret < 0) {
-		LOG_WRN("Failed to wake trackpad: %d", ret);
-		k_mutex_unlock(&data->lock);
-		return ret;
+		k_work_cancel(&data->work);
+		k_work_cancel_delayable(&data->setup_work);
+		iqs5xx_release_buttons_locked(data);
+		if (zmk_activity_get_state() == ZMK_ACTIVITY_SLEEP && data->initialized &&
+		    !ret && !iqs5xx_prepare_wake(dev)) {
+			data->wake_ready = true;
+		}
+		/* Failure only removes touch wake. Keyboard wake still works. */
+	} else {
+		/* A later device rejected suspend. PWM may have cycled the rail. */
+		data->suspended = false;
+		iqs5xx_restart_locked(data, true);
 	}
-
-	control &= ~IQS5XX_SUSPEND;
-	ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, control);
-	if (ret < 0) {
-		LOG_WRN("Failed to clear trackpad suspend: %d", ret);
-		k_mutex_unlock(&data->lock);
-		return ret;
-	}
-	(void)iqs5xx_end_comm_window(dev);
-
-	data->suspended = false;
-	ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
-	if (ret < 0) {
-		LOG_WRN("Failed to re-enable RDY interrupt: %d", ret);
-	}
-	LOG_INF("IQS5xx trackpad resumed");
 	k_mutex_unlock(&data->lock);
 	return 0;
 }
@@ -800,12 +803,15 @@ int tps43_driver_set_suspend(const struct device *dev, bool suspend)
 		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \
 		.report_rate_lp1_ms = DT_INST_PROP_OR(n, report_rate_lp1_ms, 100),                    \
 		.report_rate_lp2_ms = DT_INST_PROP_OR(n, report_rate_lp2_ms, 200),                    \
+		.sleep_report_rate_lp2_ms = DT_INST_PROP(n, sleep_report_rate_lp2_ms),                 \
 		.timeout_active_s = DT_INST_PROP_OR(n, timeout_active_s, 5),                          \
 		.timeout_idle_touch_s = DT_INST_PROP_OR(n, timeout_idle_touch_s, 10),                 \
 		.timeout_idle_s = DT_INST_PROP_OR(n, timeout_idle_s, 10),                             \
 		.timeout_lp1_20s = DT_INST_PROP_OR(n, timeout_lp1_20s, 3),                            \
 	};                                                                                             \
-	DEVICE_DT_INST_DEFINE(n, iqs5xx_init, NULL, &iqs5xx_data_##n, &iqs5xx_config_##n,             \
+	PM_DEVICE_DT_INST_DEFINE(n, iqs5xx_pm_action);                                                \
+	DEVICE_DT_INST_DEFINE(n, iqs5xx_init, PM_DEVICE_DT_INST_GET(n), &iqs5xx_data_##n,             \
+			      &iqs5xx_config_##n,                                                        \
 			      POST_KERNEL, CONFIG_INPUT_INIT_PRIORITY, NULL);
 
 DT_INST_FOREACH_STATUS_OKAY(IQS5XX_INIT)

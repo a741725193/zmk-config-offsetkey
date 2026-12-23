@@ -34,6 +34,7 @@
         status = "okay";
         reset-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
         rdy-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+        sleep-report-rate-lp2-ms = <250>;
         one-finger-tap;
         two-finger-tap;
         press-and-hold;
@@ -45,4 +46,14 @@
 /* P0.10 is an NFC pin on nRF52840; enable it as GPIO for the TPS43 reset line. */
 &uicr {
     nfct-pins-as-gpios;
+};
+
+/* PWM0 is suspended before System OFF. The nRF pinctrl driver writes
+ * the inverted idle level (high) as a static GPIO, without running PWM.
+ * This override is right-half only. The final power-off hook handles OFF. */
+&pwm0_sleep {
+    group1 {
+        /delete-property/ low-power-enable;
+        nordic,invert;
+    };
 };
