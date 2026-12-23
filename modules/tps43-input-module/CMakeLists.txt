@@ -39,6 +39,10 @@ if(CONFIG_ZMK_SPLIT_RELAY_EVENT AND CONFIG_INPUT_AZOTEQ_IQS5XX)
   target_sources(app PRIVATE src/split/tps43_relay.c)
 endif()
 
+if(CONFIG_ZMK_TPS43)
+  target_sources(app PRIVATE src/power/tps43_power.c)
+endif()
+
 if(CONFIG_EYELASH_DEBOUNCE_ADJUST)
   target_sources(app PRIVATE
     src/debounce/eyelash_debounce.c

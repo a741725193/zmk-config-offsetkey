@@ -190,7 +190,13 @@ static void iqs5xx_work_handler(struct k_work *work)
 	uint8_t sys_info_0, sys_info_1, gesture_events_0, gesture_events_1, num_fingers;
 	int ret;
 
-	if (!data->initialized) {
+	if (!data->initialized || data->suspended) {
+		return;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (!data->initialized || data->suspended) {
+		k_mutex_unlock(&data->lock);
 		return;
 	}
 
@@ -313,6 +319,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 
 end_comm:
 	iqs5xx_end_comm_window(dev);
+	k_mutex_unlock(&data->lock);
 }
 
 static void iqs5xx_rdy_handler(const struct device *port, struct gpio_callback *cb,
@@ -320,15 +327,16 @@ static void iqs5xx_rdy_handler(const struct device *port, struct gpio_callback *
 {
 	struct iqs5xx_data *data = CONTAINER_OF(cb, struct iqs5xx_data, rdy_cb);
 
-	if (!data->initialized) {
+	if (!data->initialized || data->suspended) {
 		return;
 	}
 
 	k_work_submit(&data->work);
 }
 
-static int iqs5xx_setup_device(const struct device *dev)
+static int iqs5xx_setup_device_locked(const struct device *dev)
 {
+	const struct iqs5xx_config *config = dev->config;
 	const struct iqs5xx_data *data = dev->data;
 	const struct tps43_runtime_state *rt = &data->rt;
 	uint8_t sys_info_0;
@@ -403,6 +411,55 @@ static int iqs5xx_setup_device(const struct device *dev)
 	ret = iqs5xx_write_reg8(dev, IQS5XX_XY_CONFIG_0, xy_config);
 	if (ret < 0) {
 		LOG_ERR("Failed to configure axes: %d", ret);
+		return ret;
+	}
+
+	/* Built-in low-power scanning: keep touch wake-up working while
+	 * stepping down report rates after inactivity. */
+	ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_ACTIVE, config->report_rate_active_ms);
+	if (ret < 0) {
+		LOG_ERR("Failed to set active report rate: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_IDLE_TOUCH,
+				config->report_rate_idle_touch_ms);
+	if (ret < 0) {
+		LOG_ERR("Failed to set idle-touch report rate: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_IDLE, config->report_rate_idle_ms);
+	if (ret < 0) {
+		LOG_ERR("Failed to set idle report rate: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_LP1, config->report_rate_lp1_ms);
+	if (ret < 0) {
+		LOG_ERR("Failed to set LP1 report rate: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg16(dev, IQS5XX_REPORT_RATE_LP2, config->report_rate_lp2_ms);
+	if (ret < 0) {
+		LOG_ERR("Failed to set LP2 report rate: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg8(dev, IQS5XX_TIMEOUT_ACTIVE, config->timeout_active_s);
+	if (ret < 0) {
+		LOG_ERR("Failed to set active timeout: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg8(dev, IQS5XX_TIMEOUT_IDLE_TOUCH, config->timeout_idle_touch_s);
+	if (ret < 0) {
+		LOG_ERR("Failed to set idle-touch timeout: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg8(dev, IQS5XX_TIMEOUT_IDLE, config->timeout_idle_s);
+	if (ret < 0) {
+		LOG_ERR("Failed to set idle timeout: %d", ret);
+		return ret;
+	}
+	ret = iqs5xx_write_reg8(dev, IQS5XX_TIMEOUT_LP1, config->timeout_lp1_20s);
+	if (ret < 0) {
+		LOG_ERR("Failed to set LP1 timeout: %d", ret);
 		return ret;
 	}
 
@@ -490,8 +547,14 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 		return;
 
 	case IQS5XX_SETUP_CONFIGURE:
-		ret = iqs5xx_setup_device(dev);
+		k_mutex_lock(&data->lock, K_FOREVER);
+		if (data->suspended) {
+			k_mutex_unlock(&data->lock);
+			return;
+		}
+		ret = iqs5xx_setup_device_locked(dev);
 		if (ret < 0) {
+			k_mutex_unlock(&data->lock);
 			data->setup_attempts++;
 			if (data->setup_attempts < IQS5XX_SETUP_MAX_ATTEMPTS) {
 				LOG_WRN("IQS5xx setup failed (%d), retrying (%d/%d)", ret,
@@ -507,6 +570,7 @@ static void iqs5xx_setup_work_handler(struct k_work *work)
 
 		data->initialized = true;
 		data->setup_attempts = 0;
+		k_mutex_unlock(&data->lock);
 
 		ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
 		if (ret < 0) {
@@ -534,6 +598,7 @@ static int iqs5xx_init(const struct device *dev)
 	}
 
 	data->dev = dev;
+	k_mutex_init(&data->lock);
 	k_work_init(&data->work, iqs5xx_work_handler);
 	k_work_init_delayable(&data->button_release_work, iqs5xx_button_release_work_handler);
 	k_work_init_delayable(&data->setup_work, iqs5xx_setup_work_handler);
@@ -575,6 +640,7 @@ static int iqs5xx_init(const struct device *dev)
 	iqs5xx_load_runtime_state(dev);
 
 	data->initialized = false;
+	data->suspended = false;
 	data->setup_attempts = 0;
 	data->setup_step = IQS5XX_SETUP_RESET_LOW;
 	/* Small initial delay: let the system work queue and any external
@@ -601,7 +667,114 @@ void tps43_driver_apply_all(const struct device *dev)
 		return;
 	}
 
-	(void)iqs5xx_setup_device(dev);
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->initialized && !data->suspended) {
+		(void)iqs5xx_setup_device_locked(dev);
+	}
+	k_mutex_unlock(&data->lock);
+}
+
+static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data)
+{
+	const struct device *dev = data->dev;
+
+	if (data->active_hold) {
+		input_report_key(dev, LEFT_BUTTON_CODE, 0, true, K_FOREVER);
+		data->active_hold = false;
+	}
+
+	for (int i = 0; i < 3; i++) {
+		if (data->buttons_pressed & BIT(i)) {
+			input_report_key(dev, INPUT_BTN_0 + i, 0, true, K_FOREVER);
+			data->buttons_pressed &= ~BIT(i);
+		}
+	}
+
+	k_work_cancel_delayable(&data->button_release_work);
+	data->scroll_x_acc = 0;
+	data->scroll_y_acc = 0;
+}
+
+/*
+ * Low-power suspend/resume used by the ZMK activity-state listener
+ * (src/power/tps43_power.c). Suspend sleeps the IQS5xx until the next I2C
+ * wake-up; resuming uses the datasheet I2C wake sequence (first access NACKs,
+ * the 250us retry opens the communication window) and clears SUSPEND.
+ */
+int tps43_driver_set_suspend(const struct device *dev, bool suspend)
+{
+	struct iqs5xx_data *data = dev->data;
+	const struct iqs5xx_config *config = dev->config;
+	uint8_t control = 0;
+	int ret;
+
+	if (!data->initialized) {
+		return 0;
+	}
+	if (data->suspended == suspend) {
+		return 0;
+	}
+
+	if (k_mutex_lock(&data->lock, K_MSEC(500)) != 0) {
+		LOG_WRN("Timed out waiting for trackpad lock");
+		return -EBUSY;
+	}
+
+	if (suspend) {
+		(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_DISABLE);
+		k_work_cancel(&data->work);
+		iqs5xx_release_buttons_locked(data);
+
+		ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, &control);
+		if (ret < 0) {
+			LOG_WRN("Failed to read SYSTEM_CONTROL_1: %d", ret);
+			(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio,
+							      GPIO_INT_EDGE_RISING);
+			k_mutex_unlock(&data->lock);
+			return ret;
+		}
+
+		control |= IQS5XX_SUSPEND;
+		ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, control);
+		if (ret < 0) {
+			LOG_WRN("Failed to enter trackpad suspend: %d", ret);
+			(void)gpio_pin_interrupt_configure_dt(&config->rdy_gpio,
+							      GPIO_INT_EDGE_RISING);
+			k_mutex_unlock(&data->lock);
+			return ret;
+		}
+
+		data->suspended = true;
+		LOG_INF("IQS5xx trackpad suspended");
+		k_mutex_unlock(&data->lock);
+		return 0;
+	}
+
+	/* Resume: first address attempt NACKs, then the retry wakes the device. */
+	ret = iqs5xx_read_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, &control);
+	if (ret < 0) {
+		LOG_WRN("Failed to wake trackpad: %d", ret);
+		k_mutex_unlock(&data->lock);
+		return ret;
+	}
+
+	control &= ~IQS5XX_SUSPEND;
+	ret = iqs5xx_write_reg8(dev, IQS5XX_SYSTEM_CONTROL_1, control);
+	if (ret < 0) {
+		LOG_WRN("Failed to clear trackpad suspend: %d", ret);
+		k_mutex_unlock(&data->lock);
+		return ret;
+	}
+	(void)iqs5xx_end_comm_window(dev);
+
+	data->suspended = false;
+	ret = gpio_pin_interrupt_configure_dt(&config->rdy_gpio, GPIO_INT_EDGE_RISING);
+	if (ret < 0) {
+		LOG_WRN("Failed to re-enable RDY interrupt: %d", ret);
+	}
+	LOG_INF("IQS5xx trackpad resumed");
+	k_mutex_unlock(&data->lock);
+	return 0;
 }
 
 #define IQS5XX_INIT(n)                                                                             \
@@ -622,6 +795,15 @@ void tps43_driver_apply_all(const struct device *dev)
 		.flip_y = DT_INST_PROP(n, flip_y),                                                    \
 		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 5),                                    \
 		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 5),                  \
+		.report_rate_active_ms = DT_INST_PROP_OR(n, report_rate_active_ms, 12),               \
+		.report_rate_idle_touch_ms = DT_INST_PROP_OR(n, report_rate_idle_touch_ms, 50),       \
+		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \
+		.report_rate_lp1_ms = DT_INST_PROP_OR(n, report_rate_lp1_ms, 100),                    \
+		.report_rate_lp2_ms = DT_INST_PROP_OR(n, report_rate_lp2_ms, 200),                    \
+		.timeout_active_s = DT_INST_PROP_OR(n, timeout_active_s, 5),                          \
+		.timeout_idle_touch_s = DT_INST_PROP_OR(n, timeout_idle_touch_s, 10),                 \
+		.timeout_idle_s = DT_INST_PROP_OR(n, timeout_idle_s, 10),                             \
+		.timeout_lp1_20s = DT_INST_PROP_OR(n, timeout_lp1_20s, 3),                            \
 	};                                                                                             \
 	DEVICE_DT_INST_DEFINE(n, iqs5xx_init, NULL, &iqs5xx_data_##n, &iqs5xx_config_##n,             \
 			      POST_KERNEL, CONFIG_INPUT_INIT_PRIORITY, NULL);

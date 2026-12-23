@@ -28,6 +28,20 @@
 #define IQS5XX_ALP_RESEED BIT(4)
 #define IQS5XX_RESEED BIT(3)
 
+#define IQS5XX_SYSTEM_CONTROL_1 0x0432
+#define IQS5XX_SUSPEND BIT(0)
+
+/* IQS5xx built-in low-power scanning profile (datasheet section 4). */
+#define IQS5XX_REPORT_RATE_ACTIVE 0x057A
+#define IQS5XX_REPORT_RATE_IDLE_TOUCH 0x057C
+#define IQS5XX_REPORT_RATE_IDLE 0x057E
+#define IQS5XX_REPORT_RATE_LP1 0x0580
+#define IQS5XX_REPORT_RATE_LP2 0x0582
+#define IQS5XX_TIMEOUT_ACTIVE 0x0584
+#define IQS5XX_TIMEOUT_IDLE_TOUCH 0x0585
+#define IQS5XX_TIMEOUT_IDLE 0x0586
+#define IQS5XX_TIMEOUT_LP1 0x0587
+
 #define IQS5XX_SYSTEM_CONFIG_0 0x058E
 #define IQS5XX_MANUAL_CONTROL BIT(7)
 #define IQS5XX_SETUP_COMPLETE BIT(6)
@@ -122,6 +136,17 @@ struct iqs5xx_config {
 	/* Sensitivity configuration. */
 	uint8_t bottom_beta;
 	uint8_t stationary_threshold;
+
+	/* Built-in low-power scanning profile. */
+	uint16_t report_rate_active_ms;
+	uint16_t report_rate_idle_touch_ms;
+	uint16_t report_rate_idle_ms;
+	uint16_t report_rate_lp1_ms;
+	uint16_t report_rate_lp2_ms;
+	uint8_t timeout_active_s;
+	uint8_t timeout_idle_touch_s;
+	uint8_t timeout_idle_s;
+	uint8_t timeout_lp1_20s;
 };
 
 enum iqs5xx_setup_step {
@@ -132,11 +157,13 @@ enum iqs5xx_setup_step {
 
 struct iqs5xx_data {
 	const struct device *dev;
+	struct k_mutex lock;
 	struct gpio_callback rdy_cb;
 	struct k_work work;
 	struct k_work_delayable button_release_work;
 	struct k_work_delayable setup_work;
 	bool initialized;
+	bool suspended;
 	uint8_t setup_step;
 	uint8_t setup_attempts;
 	uint8_t buttons_pressed;

@@ -61,3 +61,48 @@ properties:
     description: |
       How far a finger must move (in pixels) to not be considered stationary.
     default: 5
+
+  report-rate-active-ms:
+    type: int
+    description: "Report cycle time in Active mode (ms)."
+    default: 12
+
+  report-rate-idle-touch-ms:
+    type: int
+    description: "Report cycle time in Idle-Touch mode (ms)."
+    default: 50
+
+  report-rate-idle-ms:
+    type: int
+    description: "Report cycle time in Idle mode (ms)."
+    default: 75
+
+  report-rate-lp1-ms:
+    type: int
+    description: "Report cycle time in LP1 mode (ms)."
+    default: 100
+
+  report-rate-lp2-ms:
+    type: int
+    description: "Report cycle time in LP2 mode (ms)."
+    default: 200
+
+  timeout-active-s:
+    type: int
+    description: "Seconds in Active mode before entering Idle-Touch mode."
+    default: 5
+
+  timeout-idle-touch-s:
+    type: int
+    description: "Seconds in Idle-Touch mode before entering Idle mode."
+    default: 10
+
+  timeout-idle-s:
+    type: int
+    description: "Seconds in Idle mode before entering LP1 mode."
+    default: 10
+
+  timeout-lp1-20s:
+    type: int
+    description: "LP1 timeout in multiples of 20 seconds before entering LP2 mode."
+    default: 3
