@@ -9,6 +9,9 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/device.h>
 #include <zmk/event_manager.h>
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+#include <zmk/split/central.h>
+#endif
 #include <zmk/tps43_state.h>
 #include <tokyo2006/tps43/tps43_relay.h>
 

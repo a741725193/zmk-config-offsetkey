@@ -3,6 +3,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
+/* Keep the global behavior available for a Studio binding on the central. */
+#define ZMK_BEHAVIORS_KEEP_SOFT_OFF
 #include <dt-bindings/led/led.h>
 #include <behaviors/battery_history_request.dtsi>
 #include "offsetkey.dtsi"
