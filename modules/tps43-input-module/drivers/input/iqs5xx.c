@@ -231,6 +231,41 @@ static void iqs5xx_restart_locked(struct iqs5xx_data *data,
 	k_work_reschedule(&data->setup_work, K_MSEC(50));
 }
 
+/* Suppress small reversals independently on each axis. A sustained slow
+ * movement pays the threshold only on start or reversal. All values are
+ * raw IQS counts before the ZMK scaler. */
+static int16_t iqs5xx_filter_axis(struct iqs5xx_axis_filter *axis, int16_t delta,
+				  uint32_t now, bool hold)
+{
+	if (!delta) {
+		return 0;
+	}
+	if (now - axis->last_input > 80U) {
+		axis->pending = 0;
+		axis->direction = 0;
+	}
+	axis->last_input = now;
+	int32_t net = (int32_t)axis->pending + delta;
+	int limit = hold ? 4 : 3;
+	bool continuing = now - axis->last_output <= 32U && net * axis->direction > 0;
+
+	if (!continuing && net > -limit && net < limit) {
+		axis->pending = net;
+		return 0;
+	}
+
+	axis->pending = 0;
+	axis->direction = net > 0 ? 1 : -1;
+	axis->last_output = now;
+	return CLAMP(net, INT16_MIN, INT16_MAX);
+}
+
+static void iqs5xx_reset_motion(struct iqs5xx_data *data)
+{
+	data->motion_x = (struct iqs5xx_axis_filter){0};
+	data->motion_y = (struct iqs5xx_axis_filter){0};
+}
+
 static void iqs5xx_work_handler(struct k_work *work)
 {
 	struct iqs5xx_data *data = CONTAINER_OF(work, struct iqs5xx_data, work);
@@ -253,6 +288,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 	int end_ret = iqs5xx_end_comm_window(dev);
 
 	if (ret < 0 || end_ret < 0) {
+		iqs5xx_reset_motion(data);
 		atomic_inc(&tps43_stats.io_errors);
 		if (++data->frame_failures >= FRAME_FAILURE_LIMIT) {
 			atomic_inc(&tps43_stats.resets);
@@ -306,6 +342,11 @@ static void iqs5xx_work_handler(struct k_work *work)
 	bool hold_became_active = (gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && !data->active_hold;
 	bool hold_released = !(gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && data->active_hold;
 
+	/* Never carry residual motion across contacts or gesture changes. */
+	if (num_fingers != 1 || scroll || button_pressed || hold_became_active || hold_released) {
+		iqs5xx_reset_motion(data);
+	}
+
 	if (hold_became_active) {
 		LOG_INF("Hold became active");
 		track_report(input_report_key(dev, LEFT_BUTTON_CODE, 1, true, K_FOREVER));
@@ -348,8 +389,13 @@ static void iqs5xx_work_handler(struct k_work *work)
 		}
 	} else if (rel_x || rel_y) {
 		if (num_fingers == 1 && !button_pressed) {
-			/* TP_MOVEMENT is a thresholded status bit. Keep small
-			 * nonzero single-finger deltas even when it is clear. */
+			uint32_t now = k_uptime_get_32();
+
+			rel_x = iqs5xx_filter_axis(&data->motion_x, rel_x, now, data->active_hold);
+			rel_y = iqs5xx_filter_axis(&data->motion_y, rel_y, now, data->active_hold);
+			if (!rel_x && !rel_y) {
+				goto out;
+			}
 			int x_rc = input_report_rel(dev, INPUT_REL_X, rel_x, false, K_FOREVER);
 			int y_rc = input_report_rel(dev, INPUT_REL_Y, rel_y, true, K_FOREVER);
 			track_report(x_rc);
@@ -770,6 +816,7 @@ static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data)
 	}
 
 	k_work_cancel_delayable(&data->button_release_work);
+	iqs5xx_reset_motion(data);
 	data->scroll_x_acc = 0;
 	data->scroll_y_acc = 0;
 }
@@ -845,8 +892,8 @@ static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action acti
 		.switch_xy = DT_INST_PROP(n, switch_xy),                                              \
 		.flip_x = DT_INST_PROP(n, flip_x),                                                    \
 		.flip_y = DT_INST_PROP(n, flip_y),                                                    \
-		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 5),                                    \
-		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 5),                  \
+		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 20),                                    \
+		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 3),                  \
 		.report_rate_active_ms = DT_INST_PROP_OR(n, report_rate_active_ms, 12),               \
 		.report_rate_idle_touch_ms = DT_INST_PROP_OR(n, report_rate_idle_touch_ms, 50),       \
 		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \
