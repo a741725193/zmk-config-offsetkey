@@ -421,7 +421,8 @@ static int iqs5xx_setup_device_locked(const struct device *dev)
 	}
 
 	ret = iqs5xx_write_reg8(dev, IQS5XX_FILTER_SETTINGS,
-				IQS5XX_IIR_FILTER | IQS5XX_ALP_COUNT_FILTER);
+				IQS5XX_IIR_FILTER | IQS5XX_MAV_FILTER |
+				IQS5XX_ALP_COUNT_FILTER);
 	if (ret < 0) {
 		LOG_ERR("Failed to configure filter settings: %d", ret);
 		return ret;
