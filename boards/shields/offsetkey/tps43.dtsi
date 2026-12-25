@@ -35,8 +35,8 @@
         reset-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
         rdy-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
         report-rate-active-ms = <8>;
-        bottom-beta = <20>;
-        stationary-threshold = <3>;
+        bottom-beta = <8>;
+        stationary-threshold = <6>;
         sleep-report-rate-lp2-ms = <250>;
         one-finger-tap;
         two-finger-tap;

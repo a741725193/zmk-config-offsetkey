@@ -25,8 +25,8 @@ extern "C" {
 #define TPS43_SWITCH_XY_DEFAULT             false
 #define TPS43_FLIP_X_DEFAULT                false
 #define TPS43_FLIP_Y_DEFAULT                false
-#define TPS43_BOTTOM_BETA_DEFAULT           20
-#define TPS43_STATIONARY_THRESHOLD_DEFAULT  3
+#define TPS43_BOTTOM_BETA_DEFAULT           8
+#define TPS43_STATIONARY_THRESHOLD_DEFAULT  6
 
 /* Right-half diagnostics. Cumulative since boot, never written to flash. */
 struct tps43_stats {

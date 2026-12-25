@@ -99,7 +99,6 @@
     tps43_input: tps43_input {
         compatible = "zmk,input-listener";
         device = <&tps43>;
-        input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
-                           <&zip_xy_scaler 3 2>;
+        input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>;
     };
 };

@@ -231,39 +231,104 @@ static void iqs5xx_restart_locked(struct iqs5xx_data *data,
 	k_work_reschedule(&data->setup_work, K_MSEC(50));
 }
 
-/* Suppress small reversals independently on each axis. A sustained slow
- * movement pays the threshold only on start or reversal. All values are
- * raw IQS counts before the ZMK scaler. */
-static int16_t iqs5xx_filter_axis(struct iqs5xx_axis_filter *axis, int16_t delta,
-				  uint32_t now, bool hold)
-{
-	if (!delta) {
-		return 0;
-	}
-	if (now - axis->last_input > 80U) {
-		axis->pending = 0;
-		axis->direction = 0;
-	}
-	axis->last_input = now;
-	int32_t net = (int32_t)axis->pending + delta;
-	int limit = hold ? 4 : 3;
-	bool continuing = now - axis->last_output <= 32U && net * axis->direction > 0;
-
-	if (!continuing && net > -limit && net < limit) {
-		axis->pending = net;
-		return 0;
-	}
-
-	axis->pending = 0;
-	axis->direction = net > 0 ? 1 : -1;
-	axis->last_output = now;
-	return CLAMP(net, INT16_MIN, INT16_MAX);
-}
+/* CD-test V2. Raw counts in, scaled HID counts out. Do not apply an
+ * additional XY multiplier in the listener. Only single-finger motion
+ * reaches this filter. The chip still handles taps and double-finger scroll. */
+#define MOTION_GAP_MS 60U
+#define MOTION_START 2
+#define MOTION_Q 256
 
 static void iqs5xx_reset_motion(struct iqs5xx_data *data)
 {
-	data->motion_x = (struct iqs5xx_axis_filter){0};
-	data->motion_y = (struct iqs5xx_axis_filter){0};
+	data->motion = (struct iqs5xx_motion){0};
+}
+
+/* Approximate Euclidean length without floating point. */
+static int32_t motion_length(int32_t x, int32_t y)
+{
+	int32_t a = abs(x), b = abs(y);
+	return MAX(a, b) + (3 * MIN(a, b) + 4) / 8;
+}
+
+/* Interpolate a continuous gain curve in Q8. Speed is in raw counts per
+ * 8 ms, normalized for slower reports. Nominal gain is 1.5 at 14 counts. */
+static int32_t motion_gain(int32_t speed)
+{
+	static const struct { int32_t speed, gain; } curve[] = {
+		{2, 256}, {6, 307}, {14, 384}, {28, 512}, {50, 717}, {80, 896},
+	};
+
+	if (speed <= curve[0].speed) {
+		return curve[0].gain;
+	}
+	for (size_t i = 1; i < ARRAY_SIZE(curve); i++) {
+		if (speed <= curve[i].speed) {
+			return curve[i - 1].gain +
+			       (speed - curve[i - 1].speed) * (curve[i].gain - curve[i - 1].gain) /
+			       (curve[i].speed - curve[i - 1].speed);
+		}
+	}
+	return curve[ARRAY_SIZE(curve) - 1].gain;
+}
+
+/* Follow the accumulated target position with the same coefficient for
+ * both axes. Preserve the fractional distance instead of rounding each
+ * small movement away. No timed flush, hence no drift after release. */
+static int16_t motion_step(int32_t delta, int32_t gain, int32_t alpha, int32_t *residual)
+{
+	int32_t target = delta * gain + *residual;
+	int32_t step = (int64_t)target * alpha / (MOTION_Q * MOTION_Q);
+	*residual = target - step * MOTION_Q;
+	return CLAMP(step, -INT16_MAX, INT16_MAX);
+}
+
+static void iqs5xx_filter_motion(struct iqs5xx_data *data, int16_t *dx, int16_t *dy, uint32_t now)
+{
+	struct iqs5xx_motion *m = &data->motion;
+	uint32_t elapsed = now - m->last_ms;
+	if (elapsed > MOTION_GAP_MS) {
+		iqs5xx_reset_motion(data);
+	}
+	m->last_ms = now;
+	int32_t x = *dx, y = *dy;
+	int32_t length = motion_length(x, y);
+	/* Re-arm on a small reversal to avoid passing back-and-forth jitter.
+	 * Large direction changes and fast starts take effect immediately. */
+	if (m->moving && MAX(abs(x), abs(y)) <= MOTION_START &&
+	    x * m->prev_x + y * m->prev_y < 0) {
+		m->moving = false;
+		m->rem_x = m->rem_y = 0;
+	}
+	if (!m->moving) {
+		bool first = !m->pending_x && !m->pending_y;
+		m->pending_x += x;
+		m->pending_y += y;
+		int32_t net = motion_length(m->pending_x, m->pending_y);
+		/* Confirm an isolated two-count twitch with the next sample. */
+		if (net < MOTION_START || (first && MAX(abs(x), abs(y)) <= MOTION_START)) {
+			*dx = *dy = 0;
+			return;
+		}
+		x = m->pending_x;
+		y = m->pending_y;
+		m->pending_x = m->pending_y = 0;
+		m->speed = 0;
+		elapsed = 8;
+		m->moving = true;
+	}
+
+	int32_t speed = length * 8 / (int32_t)MAX(elapsed, 6U);
+	/* Smooth timing variation but shed acceleration promptly on braking. */
+	if (m->speed && speed > 2) {
+		speed = MIN((3 * speed + m->speed + 2) / 4, speed + 3);
+	}
+	m->speed = speed;
+	m->prev_x = x;
+	m->prev_y = y;
+	int32_t gain = motion_gain(speed);
+	int32_t alpha = MIN(MOTION_Q, 144 + 8 * speed);
+	*dx = motion_step(x, gain, alpha, &m->rem_x);
+	*dy = motion_step(y, gain, alpha, &m->rem_y);
 }
 
 static void iqs5xx_work_handler(struct k_work *work)
@@ -389,10 +454,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 		}
 	} else if (rel_x || rel_y) {
 		if (num_fingers == 1 && !button_pressed) {
-			uint32_t now = k_uptime_get_32();
-
-			rel_x = iqs5xx_filter_axis(&data->motion_x, rel_x, now, data->active_hold);
-			rel_y = iqs5xx_filter_axis(&data->motion_y, rel_y, now, data->active_hold);
+			iqs5xx_filter_motion(data, &rel_x, &rel_y, k_uptime_get_32());
 			if (!rel_x && !rel_y) {
 				goto out;
 			}
@@ -892,8 +954,8 @@ static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action acti
 		.switch_xy = DT_INST_PROP(n, switch_xy),                                              \
 		.flip_x = DT_INST_PROP(n, flip_x),                                                    \
 		.flip_y = DT_INST_PROP(n, flip_y),                                                    \
-		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 20),                                    \
-		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 3),                  \
+		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 8),                                    \
+		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 6),                  \
 		.report_rate_active_ms = DT_INST_PROP_OR(n, report_rate_active_ms, 12),               \
 		.report_rate_idle_touch_ms = DT_INST_PROP_OR(n, report_rate_idle_touch_ms, 50),       \
 		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \
