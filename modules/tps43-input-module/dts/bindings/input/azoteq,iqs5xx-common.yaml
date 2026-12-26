@@ -54,13 +54,13 @@ properties:
       Amount of filtering applied at slow speeds.
       0: Most filtering, smoother, but laggier.
       255: Least filtering, least smooth, more responsive.
-    default: 8
+    default: 5
 
   stationary-threshold:
     type: int
     description: |
       How far a finger must move (in pixels) to not be considered stationary.
-    default: 6
+    default: 10
 
   report-rate-active-ms:
     type: int

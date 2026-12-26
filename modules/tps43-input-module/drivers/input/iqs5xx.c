@@ -932,8 +932,8 @@ static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action acti
 		.switch_xy = DT_INST_PROP(n, switch_xy),                                              \
 		.flip_x = DT_INST_PROP(n, flip_x),                                                    \
 		.flip_y = DT_INST_PROP(n, flip_y),                                                    \
-		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 8),                                    \
-		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 6),                  \
+		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 5),                                    \
+		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 10),                 \
 		.report_rate_active_ms = DT_INST_PROP_OR(n, report_rate_active_ms, 12),               \
 		.report_rate_idle_touch_ms = DT_INST_PROP_OR(n, report_rate_idle_touch_ms, 50),       \
 		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \

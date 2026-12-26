@@ -35,8 +35,13 @@
         reset-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
         rdy-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
         report-rate-active-ms = <8>;
-        bottom-beta = <8>;
-        stationary-threshold = <6>;
+        /* Keep first-touch latency low until ZMK enters System OFF. */
+        report-rate-idle-touch-ms = <12>;
+        report-rate-idle-ms = <16>;
+        report-rate-lp1-ms = <24>;
+        report-rate-lp2-ms = <32>;
+        bottom-beta = <5>;
+        stationary-threshold = <10>;
         sleep-report-rate-lp2-ms = <250>;
         one-finger-tap;
         two-finger-tap;
