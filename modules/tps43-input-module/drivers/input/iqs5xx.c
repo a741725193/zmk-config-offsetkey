@@ -231,7 +231,7 @@ static void iqs5xx_restart_locked(struct iqs5xx_data *data,
 	k_work_reschedule(&data->setup_work, K_MSEC(50));
 }
 
-/* CD-test V2. Raw counts in, scaled HID counts out. Do not apply an
+/* CD-test V3. Fixed 1x gain. Speed affects smoothing only. Do not apply an
  * additional XY multiplier in the listener. Only single-finger motion
  * reaches this filter. The chip still handles taps and double-finger scroll. */
 #define MOTION_GAP_MS 60U
@@ -250,33 +250,12 @@ static int32_t motion_length(int32_t x, int32_t y)
 	return MAX(a, b) + (3 * MIN(a, b) + 4) / 8;
 }
 
-/* Interpolate a continuous gain curve in Q8. Speed is in raw counts per
- * 8 ms, normalized for slower reports. Nominal gain is 1.5 at 14 counts. */
-static int32_t motion_gain(int32_t speed)
-{
-	static const struct { int32_t speed, gain; } curve[] = {
-		{2, 256}, {6, 307}, {14, 384}, {28, 512}, {50, 717}, {80, 896},
-	};
-
-	if (speed <= curve[0].speed) {
-		return curve[0].gain;
-	}
-	for (size_t i = 1; i < ARRAY_SIZE(curve); i++) {
-		if (speed <= curve[i].speed) {
-			return curve[i - 1].gain +
-			       (speed - curve[i - 1].speed) * (curve[i].gain - curve[i - 1].gain) /
-			       (curve[i].speed - curve[i - 1].speed);
-		}
-	}
-	return curve[ARRAY_SIZE(curve) - 1].gain;
-}
-
 /* Follow the accumulated target position with the same coefficient for
  * both axes. Preserve the fractional distance instead of rounding each
  * small movement away. No timed flush, hence no drift after release. */
-static int16_t motion_step(int32_t delta, int32_t gain, int32_t alpha, int32_t *residual)
+static int16_t motion_step(int32_t delta, int32_t alpha, int32_t *residual)
 {
-	int32_t target = delta * gain + *residual;
+	int32_t target = delta * MOTION_Q + *residual;
 	int32_t step = (int64_t)target * alpha / (MOTION_Q * MOTION_Q);
 	*residual = target - step * MOTION_Q;
 	return CLAMP(step, -INT16_MAX, INT16_MAX);
@@ -318,17 +297,16 @@ static void iqs5xx_filter_motion(struct iqs5xx_data *data, int16_t *dx, int16_t 
 	}
 
 	int32_t speed = length * 8 / (int32_t)MAX(elapsed, 6U);
-	/* Smooth timing variation but shed acceleration promptly on braking. */
+	/* Smooth timing variation but restore stronger smoothing on braking. */
 	if (m->speed && speed > 2) {
 		speed = MIN((3 * speed + m->speed + 2) / 4, speed + 3);
 	}
 	m->speed = speed;
 	m->prev_x = x;
 	m->prev_y = y;
-	int32_t gain = motion_gain(speed);
 	int32_t alpha = MIN(MOTION_Q, 144 + 8 * speed);
-	*dx = motion_step(x, gain, alpha, &m->rem_x);
-	*dy = motion_step(y, gain, alpha, &m->rem_y);
+	*dx = motion_step(x, alpha, &m->rem_x);
+	*dy = motion_step(y, alpha, &m->rem_y);
 }
 
 static void iqs5xx_work_handler(struct k_work *work)
