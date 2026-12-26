@@ -157,6 +157,15 @@ enum iqs5xx_setup_step {
 	IQS5XX_SETUP_RESTORE_RAIL,
 };
 
+struct iqs5xx_motion {
+	uint32_t last_ms;
+	int32_t pending_x, pending_y;
+	int32_t prev_x, prev_y;
+	int32_t rem_x, rem_y;
+	int32_t speed;
+	bool moving;
+};
+
 struct iqs5xx_data {
 	const struct device *dev;
 	struct k_mutex lock;
@@ -172,6 +181,7 @@ struct iqs5xx_data {
 	uint8_t frame_failures;
 	uint8_t buttons_pressed;
 	bool active_hold;
+	struct iqs5xx_motion motion;
 	int16_t scroll_x_acc;
 	int16_t scroll_y_acc;
 

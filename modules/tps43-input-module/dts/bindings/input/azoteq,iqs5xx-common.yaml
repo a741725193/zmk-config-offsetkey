@@ -60,7 +60,7 @@ properties:
     type: int
     description: |
       How far a finger must move (in pixels) to not be considered stationary.
-    default: 5
+    default: 10
 
   report-rate-active-ms:
     type: int

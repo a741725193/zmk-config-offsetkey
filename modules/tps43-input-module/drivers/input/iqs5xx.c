@@ -231,6 +231,84 @@ static void iqs5xx_restart_locked(struct iqs5xx_data *data,
 	k_work_reschedule(&data->setup_work, K_MSEC(50));
 }
 
+/* CD-test V3. Fixed 1x gain. Speed affects smoothing only. Do not apply an
+ * additional XY multiplier in the listener. Only single-finger motion
+ * reaches this filter. The chip still handles taps and double-finger scroll. */
+#define MOTION_GAP_MS 60U
+#define MOTION_START 2
+#define MOTION_Q 256
+
+static void iqs5xx_reset_motion(struct iqs5xx_data *data)
+{
+	data->motion = (struct iqs5xx_motion){0};
+}
+
+/* Approximate Euclidean length without floating point. */
+static int32_t motion_length(int32_t x, int32_t y)
+{
+	int32_t a = abs(x), b = abs(y);
+	return MAX(a, b) + (3 * MIN(a, b) + 4) / 8;
+}
+
+/* Follow the accumulated target position with the same coefficient for
+ * both axes. Preserve the fractional distance instead of rounding each
+ * small movement away. No timed flush, hence no drift after release. */
+static int16_t motion_step(int32_t delta, int32_t alpha, int32_t *residual)
+{
+	int32_t target = delta * MOTION_Q + *residual;
+	int32_t step = (int64_t)target * alpha / (MOTION_Q * MOTION_Q);
+	*residual = target - step * MOTION_Q;
+	return CLAMP(step, -INT16_MAX, INT16_MAX);
+}
+
+static void iqs5xx_filter_motion(struct iqs5xx_data *data, int16_t *dx, int16_t *dy, uint32_t now)
+{
+	struct iqs5xx_motion *m = &data->motion;
+	uint32_t elapsed = now - m->last_ms;
+	if (elapsed > MOTION_GAP_MS) {
+		iqs5xx_reset_motion(data);
+	}
+	m->last_ms = now;
+	int32_t x = *dx, y = *dy;
+	int32_t length = motion_length(x, y);
+	/* Re-arm on a small reversal to avoid passing back-and-forth jitter.
+	 * Large direction changes and fast starts take effect immediately. */
+	if (m->moving && MAX(abs(x), abs(y)) <= MOTION_START &&
+	    x * m->prev_x + y * m->prev_y < 0) {
+		m->moving = false;
+		m->rem_x = m->rem_y = 0;
+	}
+	if (!m->moving) {
+		bool first = !m->pending_x && !m->pending_y;
+		m->pending_x += x;
+		m->pending_y += y;
+		int32_t net = motion_length(m->pending_x, m->pending_y);
+		/* Confirm an isolated two-count twitch with the next sample. */
+		if (net < MOTION_START || (first && MAX(abs(x), abs(y)) <= MOTION_START)) {
+			*dx = *dy = 0;
+			return;
+		}
+		x = m->pending_x;
+		y = m->pending_y;
+		m->pending_x = m->pending_y = 0;
+		m->speed = 0;
+		elapsed = 8;
+		m->moving = true;
+	}
+
+	int32_t speed = length * 8 / (int32_t)MAX(elapsed, 6U);
+	/* Smooth timing variation but restore stronger smoothing on braking. */
+	if (m->speed && speed > 2) {
+		speed = MIN((3 * speed + m->speed + 2) / 4, speed + 3);
+	}
+	m->speed = speed;
+	m->prev_x = x;
+	m->prev_y = y;
+	int32_t alpha = MIN(MOTION_Q, 144 + 8 * speed);
+	*dx = motion_step(x, alpha, &m->rem_x);
+	*dy = motion_step(y, alpha, &m->rem_y);
+}
+
 static void iqs5xx_work_handler(struct k_work *work)
 {
 	struct iqs5xx_data *data = CONTAINER_OF(work, struct iqs5xx_data, work);
@@ -253,6 +331,7 @@ static void iqs5xx_work_handler(struct k_work *work)
 	int end_ret = iqs5xx_end_comm_window(dev);
 
 	if (ret < 0 || end_ret < 0) {
+		iqs5xx_reset_motion(data);
 		atomic_inc(&tps43_stats.io_errors);
 		if (++data->frame_failures >= FRAME_FAILURE_LIMIT) {
 			atomic_inc(&tps43_stats.resets);
@@ -306,6 +385,11 @@ static void iqs5xx_work_handler(struct k_work *work)
 	bool hold_became_active = (gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && !data->active_hold;
 	bool hold_released = !(gesture_events_0 & IQS5XX_PRESS_AND_HOLD) && data->active_hold;
 
+	/* Never carry residual motion across contacts or gesture changes. */
+	if (num_fingers != 1 || scroll || button_pressed || hold_became_active || hold_released) {
+		iqs5xx_reset_motion(data);
+	}
+
 	if (hold_became_active) {
 		LOG_INF("Hold became active");
 		track_report(input_report_key(dev, LEFT_BUTTON_CODE, 1, true, K_FOREVER));
@@ -348,8 +432,10 @@ static void iqs5xx_work_handler(struct k_work *work)
 		}
 	} else if (rel_x || rel_y) {
 		if (num_fingers == 1 && !button_pressed) {
-			/* TP_MOVEMENT is a thresholded status bit. Keep small
-			 * nonzero single-finger deltas even when it is clear. */
+			iqs5xx_filter_motion(data, &rel_x, &rel_y, k_uptime_get_32());
+			if (!rel_x && !rel_y) {
+				goto out;
+			}
 			int x_rc = input_report_rel(dev, INPUT_REL_X, rel_x, false, K_FOREVER);
 			int y_rc = input_report_rel(dev, INPUT_REL_Y, rel_y, true, K_FOREVER);
 			track_report(x_rc);
@@ -770,6 +856,7 @@ static void iqs5xx_release_buttons_locked(struct iqs5xx_data *data)
 	}
 
 	k_work_cancel_delayable(&data->button_release_work);
+	iqs5xx_reset_motion(data);
 	data->scroll_x_acc = 0;
 	data->scroll_y_acc = 0;
 }
@@ -846,7 +933,7 @@ static int iqs5xx_pm_action(const struct device *dev, enum pm_device_action acti
 		.flip_x = DT_INST_PROP(n, flip_x),                                                    \
 		.flip_y = DT_INST_PROP(n, flip_y),                                                    \
 		.bottom_beta = DT_INST_PROP_OR(n, bottom_beta, 5),                                    \
-		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 5),                  \
+		.stationary_threshold = DT_INST_PROP_OR(n, stationary_threshold, 10),                 \
 		.report_rate_active_ms = DT_INST_PROP_OR(n, report_rate_active_ms, 12),               \
 		.report_rate_idle_touch_ms = DT_INST_PROP_OR(n, report_rate_idle_touch_ms, 50),       \
 		.report_rate_idle_ms = DT_INST_PROP_OR(n, report_rate_idle_ms, 75),                   \

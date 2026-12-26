@@ -81,14 +81,30 @@
 &trackpad_listener {
     status = "okay";
     device = <&trackpad_split>;
-    /* Match the direct trackpad build before any user-defined Studio scale.
-     * Layer 1 keeps its own scroll-only chain below. */
+    /* The central knows the active layers. Keep any Studio adjustment
+     * after the layer multiplier, including when dragging. */
     input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
-                       <&zip_xy_scaler 3 2>,
                        <&mouse_runtime_input_processor>;
 
-    scroller {
+    /* First matching layer wins. Keep X inversion in each override
+     * and prioritize precision if both momentary keys are held. */
+    precision {
+        layers = <2>;
+        input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
+                           <&zip_xy_scaler 1 2>,
+                           <&mouse_runtime_input_processor>;
+    };
+
+    fast {
         layers = <1>;
+        input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
+                           <&zip_xy_scaler 3 1>,
+                           <&mouse_runtime_input_processor>;
+    };
+
+    /* Optional single-finger scroll on the spare layer. */
+    scroller {
+        layers = <3>;
         input-processors =
             <&zip_xy_to_scroll_mapper &scroll_runtime_input_processor>,
             <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>;
