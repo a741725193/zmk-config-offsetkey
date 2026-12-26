@@ -100,5 +100,19 @@
         compatible = "zmk,input-listener";
         device = <&tps43>;
         input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>;
+
+        /* First matching layer wins. Keep X inversion in each override
+         * and prioritize precision if both momentary keys are held. */
+        precision {
+            layers = <2>;
+            input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
+                               <&zip_xy_scaler 1 2>;
+        };
+
+        fast {
+            layers = <1>;
+            input-processors = <&zip_xy_transform INPUT_TRANSFORM_X_INVERT>,
+                               <&zip_xy_scaler 3 1>;
+        };
     };
 };
