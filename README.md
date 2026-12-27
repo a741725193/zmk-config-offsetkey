@@ -1,3 +1,26 @@
+## 轨迹球三档速度 / Trackball speed controls
+
+| 操作 / Action | 指针倍率 / Pointer speed |
+| --- | ---: |
+| 默认 / Neither key held | 1× |
+| 按住 MO1 / Hold MO1 | 3× |
+| 按住 MO2 / Hold MO2 | 0.5× |
+| 同时按住 MO1 和 MO2 / Hold both | 0.5× |
+
+倍率以当前轨迹球速度为基准。松开一个键后按仍激活的层切换，全部松开恢复 1×。传感器 CPI 和 Studio 鼠标设置保持不变。
+
+轨迹球滚动从第 1 层移至第 3 层。默认键位没有 MO3，如需滚动，请在 DYA Studio 中为一个键绑定 `MO(3)`（`&mo 3`），按住该键并转动轨迹球。
+
+已有同分支固件的用户只需将 `offsetkey_dongle.uf2` 刷入USB 接收器。本次更新无需重置设置或重新配对。
+
+The multipliers are relative to your usual trackball speed. Release one key to use the remaining layer's speed, or release both to return to 1×. Sensor CPI and Studio mouse settings stay unchanged.
+
+Trackball scrolling moved from layer 1 to layer 3. The default keymap has no MO3 key. To scroll, assign `MO(3)` (`&mo 3`) to a key in DYA Studio, hold it and roll the ball.
+
+If you already use this branch, flash only `offsetkey_dongle.uf2` to the USB receiver. No settings reset or re-pairing is needed for this update.
+
+---
+
 按下和释放的默认防抖均为 **3 ms**。已保存的自定义值优先。如需改为 3 ms，请在 DYA Studio 的 Advanced Settings 中将 `debounce / ms` 设为 3 并保存。
 
 Press and release debounce both default to **3 ms**. A previously saved value takes precedence. To change it, set `debounce / ms` to 3 under Advanced Settings in DYA Studio and save.

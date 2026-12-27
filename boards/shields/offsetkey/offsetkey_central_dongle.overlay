@@ -83,8 +83,19 @@
     device = <&trackball_split>;
     input-processors = <&mouse_runtime_input_processor>;
 
-    scroller {
+    /* The first active override wins. Precision takes priority. */
+    precision {
+        layers = <2>;
+        input-processors = <&zip_xy_scaler 1 2>, <&mouse_runtime_input_processor>;
+    };
+
+    fast {
         layers = <1>;
+        input-processors = <&zip_xy_scaler 3 1>, <&mouse_runtime_input_processor>;
+    };
+
+    scroller {
+        layers = <3>;
         input-processors =
             <&zip_xy_to_scroll_mapper &scroll_runtime_input_processor>,
             <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>;
